@@ -102,7 +102,7 @@ h1:focus, h2:focus { outline: none; }
 dialog { margin: auto; border: 0; border-radius: var(--radius); background: var(--card); color: var(--ink); padding: 24px; width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; }
 dialog::backdrop { background: var(--veil); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
-.toast { position: fixed; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 14px;
+.toast { position: fixed; inset: auto; margin: 0; border: 0; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 14px;
   width: max-content; max-width: calc(100vw - 32px); background: var(--ink); color: var(--bg); border-radius: var(--radius-small); padding: 12px 18px; }
 .toast button { min-height: 40px; padding: 0 10px; font-weight: 700; text-decoration: underline; }
 
@@ -122,4 +122,113 @@ dialog::backdrop { background: var(--veil); }
 @media (prefers-reduced-motion: no-preference) {
   .button, .category, .product-row, .nav button { transition: background-color 0.12s, transform 0.12s; }
   .button:active, .category:active { transform: scale(0.98); }
+}
+
+/* Sale screen */
+.sell { display: grid; grid-template-columns: minmax(0, 1fr) 360px; height: 100%; }
+.sell-work { display: flex; flex-direction: column; gap: 12px; padding: 16px 16px 0; min-height: 0; min-width: 0; }
+.tabs { display: flex; gap: 8px; overflow-x: auto; flex: none; padding: 4px; margin: -4px; scrollbar-width: thin; }
+.tabs .button { flex: none; }
+.tabs .button[aria-pressed="true"] { background: var(--soft); border: 2px solid var(--primary); color: var(--primary); font-weight: 700; }
+.sell-tools { display: flex; flex-wrap: wrap; gap: 8px; flex: none; }
+.sell-tools .input { flex: 1 1 200px; width: auto; }
+.tiles-box { contain: strict; flex: 1; min-height: 0; overflow: auto; padding: 4px 4px 16px; margin: 0 -4px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; }
+.tile { display: flex; flex-direction: column; min-width: 0; text-align: left; overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); content-visibility: auto; contain-intrinsic-height: auto 165px; }
+.photo.tile-photo { width: 100%; height: 96px; border-radius: 0; font-size: 36px; font-weight: 700; }
+.tile-text { display: flex; flex-direction: column; justify-content: space-between; gap: 4px; flex: 1; padding: 10px 12px; overflow-wrap: anywhere; line-height: 1.3; }
+.tile-text b { font-size: 17px; }
+.ticket { contain: layout paint; display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; padding: 16px; background: var(--card); border-left: 1px solid var(--line); }
+.ticket-lines { flex: 1; min-height: 0; overflow: auto; }
+.ticket-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ticket-name { overflow-wrap: anywhere; line-height: 1.3; }
+.ticket-line b { text-align: right; }
+.ticket-line .muted { font-size: 14px; overflow-wrap: anywhere; }
+.quantity { display: flex; align-items: center; }
+.quantity button { display: grid; place-items: center; width: var(--touch); height: 44px; border: 1px solid var(--control-line); background: var(--card); }
+.quantity button:first-child { border-radius: var(--radius-small) 0 0 var(--radius-small); }
+.quantity button:last-child { border-radius: 0 var(--radius-small) var(--radius-small) 0; }
+.quantity .quantity-number { width: auto; min-width: 48px; padding: 0 6px; border-inline: 0; font-weight: 700; font-size: 17px; }
+.ticket-total { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 0 12px; }
+.ticket-total b { font-size: 30px; line-height: 1.2; text-align: right; overflow-wrap: anywhere; }
+.ticket-total .muted { grid-column: 2; text-align: right; }
+.ticket-bar, .ticket-close { display: none; }
+
+dialog.wide { width: min(680px, calc(100vw - 32px)); }
+.pay-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; }
+.pay-total b { font-size: 38px; line-height: 1.15; overflow-wrap: anywhere; }
+.bills { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 8px; }
+.bills .button { min-height: 56px; font-size: 18px; font-weight: 600; padding: 8px; }
+.pay-amounts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; }
+.pay-amounts > .button { margin-top: 27px; min-height: 56px; }
+.input.received { height: 56px; font-size: 24px; font-weight: 700; }
+.amount-box { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; padding: 12px 16px; border-radius: var(--radius); background: var(--bg); }
+.amount-box b { font-size: 30px; line-height: 1.2; overflow-wrap: anywhere; }
+.amount-box.change-box { background: var(--soft); }
+.pay-actions { flex-wrap: nowrap; }
+.pay-actions .button { min-height: 60px; }
+
+.panel.flush { padding: 0; overflow: hidden; }
+.sale-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; min-height: 64px; padding: 8px 20px; text-align: left; border-bottom: 1px solid var(--line); }
+.sale-row:last-child { border-bottom: 0; }
+.sale-row:focus-visible { outline-offset: -3px; }
+.sale-row strong, .sale-row small { display: block; }
+.sale-row small { font-size: 14px; color: var(--muted); }
+.sale-row b { font-size: 17px; }
+.detail-row { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; }
+.detail-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.detail-row > span:last-child { white-space: nowrap; }
+.detail-row.strong { font-weight: 700; font-size: 19px; border-top: 1px solid var(--line); }
+
+@media (max-width: 1020px) {
+  .sell { grid-template-columns: minmax(0, 1fr) 300px; }
+  .sell-tools .input { flex-basis: 100%; }
+  .sell-tools .button { flex: 1; }
+}
+@media (max-width: 760px) {
+  .sell { grid-template-columns: minmax(0, 1fr); }
+  .ticket { display: none; }
+  .ticket.open { display: flex; position: absolute; inset: 0; z-index: 2; border: 0; }
+  .ticket-bar, .ticket-close { display: inline-flex; }
+  .ticket-bar { flex: none; margin-bottom: 12px; }
+  .sell-work { padding: 12px 12px 0; gap: 10px; }
+  .tiles { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
+}
+@media (max-width: 760px), (max-height: 760px) {
+  .pay-total b { font-size: 30px; }
+  .bills .button { min-height: 48px; }
+  dialog.wide { padding: 16px; max-height: calc(100vh - 16px); }
+  dialog.wide .stack { gap: 12px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tile { transition: transform 0.12s; }
+  .tile:active { transform: scale(0.97); }
+}
+
+/* Cash drawer and backups */
+h3 { font-size: 16px; line-height: 1.3; padding-bottom: 4px; }
+.notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; flex: none; padding: 10px 14px; border: 1px solid var(--primary); border-radius: var(--radius-small); background: var(--soft); }
+.notice > span { flex: 1 1 220px; }
+.actions.start { justify-content: flex-start; }
+.wide-page { max-width: 1040px; margin: 0 auto; }
+.cash-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.cash-actions .button { min-height: 60px; }
+.loss { color: var(--danger); }
+.good { color: var(--primary); }
+.differences { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+.count-currencies { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 16px; align-items: start; }
+.count-currencies .panel { display: flex; flex-direction: column; gap: 8px; }
+.count-row { display: grid; grid-template-columns: 64px auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.count-row > span:first-child { font-weight: 700; text-align: right; }
+.count-row > span:last-child { text-align: right; overflow-wrap: anywhere; }
+.quantity input { width: 72px; height: 44px; border: 1px solid var(--control-line); border-inline: 0; border-radius: 0; background: var(--card); text-align: center; font-size: 17px; font-weight: 700; }
+.quantity input[aria-invalid="true"] { border: 2px solid var(--danger); }
+.report { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px 32px; }
+.detail-row.total { border-top: 1px solid var(--line); font-weight: 700; }
+.report-difference { padding: 8px 0; font-size: 22px; }
+@media (max-width: 640px) {
+  .nav { gap: 2px; padding: 6px 2px; }
+  .nav button { font-size: 12px; }
+  .count-row { gap: 8px; grid-template-columns: 58px auto minmax(0, 1fr); }
+  .count-currencies .panel { padding: 14px; }
 }

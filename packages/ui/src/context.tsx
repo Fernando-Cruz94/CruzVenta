@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import type { Business } from "@cruzventa/core";
-import type { Store } from "@cruzventa/db";
+import type { Shift, Store } from "@cruzventa/db";
 import type { Language, MessageKey, Translate } from "./i18n/index.ts";
 import type { Platform } from "./platform.ts";
 
 export type Theme = "system" | "light" | "dark";
+
+export type Screen = "sell" | "products" | "cash" | "sales" | "settings";
 
 export interface Question {
   title: string;
@@ -19,6 +21,14 @@ export interface AppState {
   platform: Platform;
   business: Business;
   setBusiness(business: Business): void;
+  /** The open shift. Without one nothing can be charged. */
+  shift: Shift | null;
+  setShift(shift: Shift | null): void;
+  /** Open since another day. */
+  shiftForgotten: boolean;
+  go(screen: Screen): void;
+  /** Makes an automatic copy without stopping anything; a failure is shown by itself. */
+  backUp(reason: "daily" | "shift"): Promise<void>;
   language: Language;
   setLanguage(language: Language): void;
   theme: Theme;

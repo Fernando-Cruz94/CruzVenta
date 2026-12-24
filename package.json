@@ -17,7 +17,7 @@
     "build:desktop": "npm run build -w @cruzventa/desktop",
     "start:desktop": "npm run build:desktop && npm run start -w @cruzventa/desktop",
     "package:desktop": "npm run build:desktop && npm run package -w @cruzventa/desktop",
-    "test:desktop": "npm run build:desktop && node scripts/desktop-check.mjs",
+    "test:desktop": "npm run build:desktop && node scripts/desktop-check.mjs && node scripts/desktop-sell-check.mjs && node scripts/desktop-cash-check.mjs",
     "build:android": "npm run build -w @cruzventa/android"
   },
   "devDependencies": {

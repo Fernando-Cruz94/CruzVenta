@@ -1,43 +1,12 @@
-// Walks through the Android app on a running emulator, sized as a tablet, with made-up data.
-// It erases the app's data first, so it refuses to run on a real device.
+// Walks through the Android app: catalog, selling, back button and sudden stops.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { _android } from "playwright-core";
+import { adb, apk, back, button, check, field, folder, install, open, page, pkg, row, shell, shot, tap, wait } from "./android-app.mjs";
 
-const adbPath = join(process.env.ANDROID_HOME ?? join(process.env.LOCALAPPDATA, "Android", "Sdk"), "platform-tools", "adb.exe");
-const pkg = "com.cruzventa.app";
-const shots = resolve(process.argv[2] ?? join(tmpdir(), "cruzventa-shots"));
-mkdirSync(shots, { recursive: true });
-const [device] = (await _android.devices()).filter((d) => d.serial().startsWith("emulator-"));
-assert.ok(device, "Start the emulator first");
-const adb = (...args) => execFileSync(adbPath, ["-s", device.serial(), ...args], { maxBuffer: 1 << 27 });
-const shell = (command) => adb("shell", command).toString();
-const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-const shot = async (name) => { await wait(500); writeFileSync(join(shots, `${name}.png`), adb("exec-out", "screencap", "-p")); };
-
-let page;
-const problems = [];
-async function open() {
-  shell(`am start -W -n ${pkg}/.MainActivity`);
-  page = await (await device.webView({ pkg })).page();
-  page.setDefaultTimeout(8000);
-  page.on("console", (m) => { if (m.type() === "error") problems.push(`${m.text()} ${m.location().url}`); });
-  page.on("pageerror", (e) => problems.push(String(e)));
-}
-const button = (name) => page.getByRole("button", { name, exact: true });
-const field = (name) => page.getByLabel(name, { exact: true });
-const row = (name) => page.locator(".product-row", { hasText: name });
-const back = async () => { shell("input keyevent 4"); await wait(400); };
-
-const folder = mkdtempSync(join(tmpdir(), "cruzventa-android-"));
-try {
-  shell("wm size 1600x2560; wm density 320; settings put system accelerometer_rotation 0; settings put system user_rotation 1");
-  shell(`pm clear ${pkg}`);
-  await wait(1500);
+await check("Android check", async () => {
+  await install(process.env.CRUZVENTA_OLD_APK ?? apk);
   await open();
   await field("Nombre del negocio").fill("Pulpería La Esquina");
   await field("Moneda principal").selectOption("NIO");
@@ -45,6 +14,15 @@ try {
   await field("Tipo de cambio").fill("36.60");
   await button("Empezar").click();
   await page.getByText("Todavía no hay productos").waitFor();
+  const oldApk = process.env.CRUZVENTA_OLD_APK;
+  if (oldApk) {
+    // An app of the previous stage, updated in place: it copies its data first and keeps it.
+    adb("install", "-r", apk);
+    await wait(1000);
+    await open();
+    await page.getByText("Todavía no hay productos").waitFor();
+    assert.match(shell(`run-as ${pkg} ls databases`), /cruzventa-before-v\d+-from-v\d+-/);
+  }
 
   await button("Ajustes").click();
   await button("Agregar").click();
@@ -114,6 +92,38 @@ try {
   await field("Precio").fill("12");
   await button("Guardar").click();
   await row("Pan dulce").waitFor();
+
+  // Selling: quick taps, two open sales, and change in the other currency
+  const tile = (name) => page.locator(".tile", { hasText: name });
+  const total = (text) => page.locator(".ticket-total b", { hasText: text }).waitFor();
+  await button("Vender").click();
+  for (let n = 0; n < 5; n++) await tap(tile("Azúcar"));
+  await tap(tile("Pan dulce"));
+  await total("C$ 102.00");
+  await tap(button("Quitar uno: Azúcar, 1 lb"));
+  await total("C$ 84.00");
+  await shot("a6-sell");
+  await tap(button("Abrir otra venta"));
+  await tap(button("Precio libre"));
+  await field("Precio").fill("7.5");
+  await tap(button("Agregar a la venta"));
+  await total("C$ 7.50");
+  await tap(button("Venta 1"));
+  await tap(button("Cobrar"));
+  await page.getByText("Para cobrar, primero abre un turno.").waitFor();
+  await tap(button("Abrir turno"));
+  await tap(button("Dólar").first());
+  await tap(button("Sumar US$ 5.00"));
+  await page.locator(".change-box b", { hasText: "C$ 99.00" }).waitFor();
+  await shot("a7-pay");
+  await tap(button("Terminar venta"));
+  await page.getByText("Venta n.º 1. Total: C$ 84.00. Recibido: US$ 5.00.").waitFor();
+  await wait(800);
+  await tap(button("Nueva venta"));
+  await tap(button("Venta 2"));
+  await total("C$ 7.50");
+  const refused = await db("executeSet", { transaction: true, set: [{ statement: "UPDATE sales SET total = 1", values: [] }] });
+  assert.ok(refused.error, "A finished sale must not change");
   shell(`am force-stop ${pkg}`);
   for (const suffix of ["", "-wal", "-journal"]) {
     try { writeFileSync(join(folder, `copy.db${suffix}`), adb("exec-out", "run-as", pkg, "cat", `databases/cruzventaSQLite.db${suffix}`)); } catch { /* not every mode has these files */ }
@@ -122,9 +132,16 @@ try {
   assert.equal(copy.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
   assert.deepEqual(copy.prepare("SELECT name, price FROM products ORDER BY name").all().map((r) => ({ ...r })),
     [{ name: "Azúcar, 1 lb", price: 1800 }, { name: "Pan dulce", price: 1200 }]);
+  assert.deepEqual({ ...copy.prepare("SELECT number, total, rounding FROM sales").get() }, { number: 1, total: 8400, rounding: 0 });
+  assert.deepEqual(copy.prepare("SELECT kind, currency, amount FROM payments ORDER BY kind DESC").all().map((r) => ({ ...r })),
+    [{ kind: "received", currency: "USD", amount: 500 }, { kind: "change", currency: "NIO", amount: 9900 }]);
   copy.close();
   await wait(800);
   await open();
+  await total("C$ 7.50");
+  await tap(button("Ventas"));
+  await page.getByText("1 venta", { exact: true }).waitFor();
+  await tap(button("Productos"));
   await page.getByText("2 productos").waitFor();
   await row("Azúcar").locator("img").waitFor();
 
@@ -137,14 +154,10 @@ try {
   await shot("a4-phone-keyboard");
   await back();
   await shot("a5-phone");
-  assert.deepEqual(problems, []);
-  console.log(`Android check passed. Screenshots: ${shots}`);
-} catch (error) {
-  console.error(error, problems);
-  await shot("a-failure");
-  process.exitCode = 1;
-} finally {
-  shell("wm size reset; wm density reset; settings put system user_rotation 0");
-  rmSync(folder, { recursive: true, force: true });
-  await device.close();
-}
+  await back();
+  await tap(button("Vender"));
+  await shot("a8-phone-sell");
+  await tap(page.locator(".ticket-bar"));
+  await tap(button("Cobrar"));
+  await shot("a9-phone-pay");
+});

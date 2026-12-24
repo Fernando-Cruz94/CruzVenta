@@ -1,42 +1,10 @@
-// Walks through the real Windows program with made-up data and a throwaway folder.
+// Walks through the catalog and the settings in the real Windows program.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import electronPath from "electron";
-import { _electron } from "playwright-core";
+import { button, check, checkTouch, close, crash, data, field, page, problems, resize, shot } from "./desktop-app.mjs";
 
-const data = mkdtempSync(join(tmpdir(), "cruzventa-check-"));
-const shots = resolve(process.argv[2] ?? join(tmpdir(), "cruzventa-shots"));
-mkdirSync(shots, { recursive: true });
-const packaged = process.env.CRUZVENTA_EXE;
-const problems = [];
-let app;
-let page;
-
-async function launch() {
-  app = await _electron.launch({
-    executablePath: packaged ?? electronPath, args: packaged ? [] : [resolve("apps/desktop")],
-    env: { ...process.env, CRUZVENTA_DATA_DIR: data },
-  });
-  page = await app.firstWindow();
-  page.setDefaultTimeout(8000);
-  page.on("console", (message) => { if (message.type() === "error") problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(String(error)));
-}
-const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size), [width, height]);
-const button = (name) => page.getByRole("button", { name, exact: true });
-const field = (name) => page.getByLabel(name, { exact: true });
 const row = (name) => page.locator(".product-row", { hasText: name });
-async function shot(name) {
-  await page.waitForTimeout(180);
-  const wide = await page.evaluate(() => [...document.querySelectorAll(".main *, dialog *")]
-    .filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && getComputedStyle(e).overflowX === "visible" && getComputedStyle(e).display !== "inline")
-    .map((e) => `${e.tagName}.${e.className}`));
-  assert.deepEqual(wide, [], `Something does not fit in ${name}`);
-  await page.screenshot({ path: join(shots, `${name}.png`) });
-}
 async function add(name, price, { cost, code, category, tax } = {}) {
   await button("Nuevo producto").click();
   await field("Nombre").fill(name);
@@ -48,8 +16,7 @@ async function add(name, price, { cost, code, category, tax } = {}) {
   await button("Guardar").click();
 }
 
-try {
-  await launch();
+await check("Catalog check", async () => {
   // First setup
   await button("Empezar").click();
   await page.getByText("Escribe un nombre.").waitFor();
@@ -67,6 +34,9 @@ try {
   await field("Tipo de cambio").fill("36.60");
   await shot("01-setup");
   await button("Empezar").click();
+  await page.getByText("Todavía no hay productos").waitFor();
+  await shot("02-sell-empty");
+  await button("Productos").click();
   await page.getByText("Todavía no hay productos").waitFor();
   await shot("02-empty");
 
@@ -186,11 +156,9 @@ try {
   await shot("07-products-dark-en");
 
   // Everything survives a sudden end of the program
-  const closed = app.waitForEvent("close");
-  process.kill(await app.evaluate(() => process.pid), "SIGKILL");
-  await closed;
-  await new Promise((done) => setTimeout(done, 500));
-  await launch();
+  await crash();
+  await page.locator(".tile", { hasText: "Arroz" }).waitFor();
+  await button("Products").click();
   await page.getByText("5 products").waitFor();
   await row("Jabón").locator("img").waitFor();
   await button("Settings").click();
@@ -208,25 +176,13 @@ try {
   await button("Quitar producto").click();
   await button("Quitar", { exact: true }).last().click();
   await page.getByText("4 productos").waitFor();
-  const small = await page.evaluate(() => [...document.querySelectorAll("button, input:not([hidden]), select")]
-    .filter((e) => e.offsetParent && e.getBoundingClientRect().height < 40 && e.type !== "checkbox").map((e) => e.outerHTML.slice(0, 90)));
-  assert.deepEqual(small, [], "Too small for a finger");
+  await checkTouch();
 
-  await app.close();
-  app = null;
+  await close();
   const db = new DatabaseSync(join(data, "data", "cruzventa.db"), { readOnly: true });
   assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
   assert.equal(db.prepare("SELECT price FROM products WHERE name LIKE 'Gaseosa%'").get().price, 2500);
   const photo = db.prepare("SELECT length(data) AS size FROM product_photos").get().size;
   assert.ok(photo < 80_000, `Photo is too big: ${photo}`);
   db.close();
-  assert.deepEqual(problems, []);
-  console.log(`Desktop check passed. Screenshots: ${shots}`);
-} catch (error) {
-  await page?.screenshot({ path: join(shots, "failure.png") }).catch(() => {});
-  console.error(error, problems);
-  process.exitCode = 1;
-} finally {
-  await app?.close().catch(() => {});
-  rmSync(data, { recursive: true, force: true });
-}
+});

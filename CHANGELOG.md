@@ -7,5 +7,14 @@
 - Business setup: name, main and second currency, exchange rate, number format and taxes.
 - Products with photo, category, code, cost, price and tax, showing what each one earns.
 - Search by name or code, ignoring accents, and colored categories.
+- Selling: product grid, search, several open sales that survive a power cut, open price items and products created during a sale.
+- Cash payments in either currency, with change in the one you choose and optional cash rounding.
+- List of finished sales. A finished sale cannot be changed, and it can never be charged twice.
+- Cash shifts: opening money, money in and out, currency exchange, and a blind count of bills and coins in both currencies.
+- A reminder when a shift was left open since another day.
+- Backups: a verified copy every day and after each closed shift, a copy to a USB drive or folder, and guided recovery that also works between Windows and Android.
+- A recovery screen when the data cannot be opened. The damaged file is kept.
+- Installers for Windows and Android.
+- Automatic verified copy of the data before an upgrade on Android too.
 - Light and dark themes, Spanish and English.
-- User manual pages for products and settings.
+- User manual pages for installing, selling, cash, products, backups and settings.

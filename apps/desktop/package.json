@@ -9,7 +9,7 @@
   "scripts": {
     "build": "vite build -c vite.config.mts && node build.mjs",
     "start": "electron .",
-    "package": "electron-builder --win dir"
+    "package": "electron-builder --win nsis"
   },
   "build": {
     "appId": "com.cruzventa.app",
@@ -24,8 +24,17 @@
     ],
     "npmRebuild": false,
     "win": {
-      "target": "dir",
+      "target": "nsis",
       "icon": "build/icon.png"
-    }
+    },
+    "nsis": {
+      "artifactName": "CruzVenta-${version}-instalador.${ext}",
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "deleteAppDataOnUninstall": false,
+      "differentialPackage": false
+    },
+    "publish": null
   }
 }

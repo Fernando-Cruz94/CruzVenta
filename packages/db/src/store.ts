@@ -3,18 +3,11 @@ import {
   type Business, type BusinessInput, type Category, type CategoryColor, type CategoryInput,
   type NumberFormat, type Product, type ProductInput, type Tax, type TaxInput,
 } from "@cruzventa/core";
+import { Cash } from "./cash.ts";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
+import { StoreError } from "./errors.ts";
+import { Sales } from "./sales.ts";
 import { migrate } from "./schema.ts";
-
-export type StoreErrorReason = "invalid" | "code_taken" | "currency_change" | "currency_prices_too_big" | "tax_in_use" | "not_found";
-
-export class StoreError extends Error {
-  readonly reason: StoreErrorReason;
-  constructor(reason: StoreErrorReason) {
-    super(`Store error: ${reason}`);
-    this.reason = reason;
-  }
-}
 
 export interface ProductQuery {
   text?: string;
@@ -32,12 +25,16 @@ const PRODUCT_COLUMNS = `p.id, p.name, p.code, p.category_id AS categoryId, p.ta
 const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&");
 
 export class Store {
+  readonly sales: Sales;
+  readonly cash: Cash;
   private readonly driver: SqlDriver;
   private readonly deviceId: string;
 
   private constructor(driver: SqlDriver, deviceId: string) {
     this.driver = driver;
     this.deviceId = deviceId;
+    this.sales = new Sales(driver, deviceId, () => this.getBusiness());
+    this.cash = new Cash(driver, deviceId);
   }
 
   static async open(driver: SqlDriver): Promise<Store> {
@@ -68,6 +65,7 @@ export class Store {
     const rows = await this.driver.all<Omit<Business, "pricesIncludeTax"> & { pricesIncludeTax: number; numberFormat: NumberFormat }>(
       `SELECT id, name, phone, address, base_currency AS baseCurrency, second_currency AS secondCurrency,
         exchange_rate AS exchangeRate, number_format AS numberFormat, prices_include_tax AS pricesIncludeTax,
+        cash_rounding AS cashRounding,
         updated_at AS updatedAt FROM business WHERE deleted_at IS NULL LIMIT 1`,
     );
     const row = rows[0];
@@ -83,30 +81,36 @@ export class Store {
     const current = await this.getBusiness();
     let repricing: Statement[] = [];
     if (current && current.baseCurrency !== input.baseCurrency) {
-      if (!options.keepPriceNumbers && (await this.countProducts())) throw new StoreError("currency_change");
+      if (!options.keepPriceNumbers && (await this.hasPrices())) throw new StoreError("currency_change");
       repricing = await this.repricing(current.baseCurrency, input.baseCurrency);
     }
     const values: SqlValue[] = [
       cleanText(input.name), cleanText(input.phone), cleanText(input.address), input.baseCurrency, input.secondCurrency,
       input.secondCurrency === null ? null : input.exchangeRate, input.numberFormat, input.pricesIncludeTax ? 1 : 0,
+      input.cashRounding,
     ];
     const now = this.now();
     await this.driver.batch([
       current
         ? {
             sql: `UPDATE business SET name = ?, phone = ?, address = ?, base_currency = ?, second_currency = ?,
-              exchange_rate = ?, number_format = ?, prices_include_tax = ?, updated_at = ?, device_id = ? WHERE id = ?`,
+              exchange_rate = ?, number_format = ?, prices_include_tax = ?, cash_rounding = ?, updated_at = ?, device_id = ? WHERE id = ?`,
             params: [...values, now, this.deviceId, current.id],
           }
         : {
             sql: `INSERT INTO business (name, phone, address, base_currency, second_currency, exchange_rate,
-              number_format, prices_include_tax, id, created_at, updated_at, device_id)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              number_format, prices_include_tax, cash_rounding, id, created_at, updated_at, device_id)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             params: [...values, crypto.randomUUID(), now, now, this.deviceId],
           },
       ...repricing,
     ]);
     return (await this.getBusiness())!;
+  }
+
+  private async hasPrices(): Promise<boolean> {
+    const free = `SELECT 1 FROM open_sale_lines WHERE price IS NOT NULL LIMIT 1`;
+    return (await this.countProducts()) > 0 || (await this.driver.all(free)).length > 0;
   }
 
   /** Amounts are stored in the smallest unit, so currencies with other decimals need them rescaled. */
@@ -115,12 +119,17 @@ export class Store {
     if (!shift) return [];
     const factor = 10 ** Math.abs(shift);
     if (shift > 0) {
-      const tooBig = await this.driver.all(`SELECT 1 FROM products WHERE MAX(cost, price) > ? LIMIT 1`, [Math.floor(MAX_MINOR / factor)]);
+      const tooBig = await this.driver.all(
+        `SELECT 1 FROM products WHERE MAX(cost, price) > ? UNION ALL SELECT 1 FROM open_sale_lines WHERE price > ? LIMIT 1`,
+        [Math.floor(MAX_MINOR / factor), Math.floor(MAX_MINOR / factor)]);
       if (tooBig.length) throw new StoreError("currency_prices_too_big");
     }
     const scaled = (column: string) => (shift > 0 ? `${column} * ${factor}` : `(${column} + ${factor / 2}) / ${factor}`);
     return [{
       sql: `UPDATE products SET cost = ${scaled("cost")}, price = ${scaled("price")}, updated_at = ?, device_id = ?`,
+      params: [this.now(), this.deviceId],
+    }, {
+      sql: `UPDATE open_sale_lines SET price = MAX(1, ${scaled("price")}), updated_at = ?, device_id = ? WHERE price IS NOT NULL`,
       params: [this.now(), this.deviceId],
     }];
   }
@@ -186,6 +195,14 @@ export class Store {
   async getProduct(id: string): Promise<Product | null> {
     const rows = await this.driver.all<Product>(`SELECT ${PRODUCT_COLUMNS} WHERE p.id = ? AND p.deleted_at IS NULL`, [id]);
     return rows[0] ?? null;
+  }
+
+  /** The product with that exact code or, failing that, the only one that matches. */
+  async findToSell(text: string): Promise<Product | null> {
+    const exact = await this.driver.all<Product>(`SELECT ${PRODUCT_COLUMNS} WHERE p.code = ? AND p.deleted_at IS NULL`, [cleanText(text)]);
+    if (exact[0]) return exact[0];
+    const found = await this.listProducts({ text, limit: 2 });
+    return found.length === 1 ? found[0]! : null;
   }
 
   async getPhoto(productId: string): Promise<string | null> {

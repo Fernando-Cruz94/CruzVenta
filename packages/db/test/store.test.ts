@@ -10,7 +10,7 @@ import { NodeSqliteDriver } from "../src/node.ts";
 
 const business: BusinessInput = {
   name: " Pulpería  La Esquina ", phone: "", address: "", baseCurrency: "NIO", secondCurrency: "USD",
-  exchangeRate: 36_600_000, numberFormat: "comma-dot", pricesIncludeTax: true,
+  exchangeRate: 36_600_000, numberFormat: "comma-dot", pricesIncludeTax: true, cashRounding: 0,
 };
 const product = (extra: Partial<ProductInput> = {}): ProductInput => ({
   name: "Azúcar, 1 lb", code: null, categoryId: null, taxId: null, cost: 1350, price: 1700, ...extra,
@@ -46,15 +46,15 @@ describe("schema", () => {
   it("backs up before upgrading, and a failed upgrade changes nothing", async () => {
     const broken = [...MIGRATIONS, [`CREATE TABLE extra (id TEXT)`, `THIS IS NOT SQL`]];
     await expect(migrate(driver, broken)).rejects.toThrow();
-    expect(await driver.all(`SELECT version FROM schema_info`)).toEqual([{ version: 1 }]);
+    expect(await driver.all(`SELECT version FROM schema_info`)).toEqual([{ version: MIGRATIONS.length }]);
     expect(await driver.all(`SELECT 1 FROM sqlite_master WHERE name = 'extra'`)).toEqual([]);
     const copies = readdirSync(join(folder, "backups"));
     expect(copies).toHaveLength(1);
     const copy = new NodeSqliteDriver(join(folder, "backups", copies[0]!));
-    expect(await copy.all(`SELECT version FROM schema_info`)).toEqual([{ version: 1 }]);
+    expect(await copy.all(`SELECT version FROM schema_info`)).toEqual([{ version: MIGRATIONS.length }]);
     copy.close();
     await migrate(driver, [...MIGRATIONS, [`CREATE TABLE extra (id TEXT)`]]);
-    expect(await driver.all(`SELECT version FROM schema_info`)).toEqual([{ version: 2 }]);
+    expect(await driver.all(`SELECT version FROM schema_info`)).toEqual([{ version: MIGRATIONS.length + 1 }]);
   });
   it("does not upgrade when it cannot back up", async () => {
     const noBackup = { all: driver.all.bind(driver), batch: driver.batch.bind(driver) };

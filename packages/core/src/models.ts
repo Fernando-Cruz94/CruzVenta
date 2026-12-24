@@ -13,6 +13,8 @@ export interface BusinessInput {
   exchangeRate: number | null;
   numberFormat: NumberFormat;
   pricesIncludeTax: boolean;
+  /** Smallest amount of the main currency used in cash. Zero turns rounding off. */
+  cashRounding: Minor;
 }
 export interface Business extends BusinessInput {
   id: string;
@@ -56,7 +58,8 @@ export interface Product extends ProductInput {
 export type Issue =
   | "name_required" | "name_too_long" | "text_too_long" | "code_too_long"
   | "currency_required" | "currency_same" | "currency_prices_too_big" | "rate_invalid" | "tax_invalid"
-  | "cost_invalid" | "price_invalid";
+  | "cost_invalid" | "price_invalid" | "price_required" | "rounding_invalid"
+  | "amount_required" | "note_required";
 export type Issues<T> = Partial<Record<keyof T, Issue>>;
 
 const isAmount = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= MAX_MINOR;
@@ -86,6 +89,7 @@ export function checkBusiness(input: BusinessInput): Issues<BusinessInput> {
     exchangeRate:
       second !== null && !(rate !== null && Number.isSafeInteger(rate) && rate > 0 && rate <= 1_000_000 * RATE_SCALE)
         ? "rate_invalid" : undefined,
+    cashRounding: isAmount(input.cashRounding) ? undefined : "rounding_invalid",
   });
 }
 

@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  checkBusiness, CURRENCIES, formatScaled, getCurrency, parseScaled, RATE_DECIMALS,
+  checkBusiness, CURRENCIES, formatMoney, formatScaled, getCurrency, parseScaled, RATE_DECIMALS, roundingSteps,
   type Business, type BusinessInput, type Issues, type NumberFormat,
 } from "@cruzventa/core";
 import { StoreError, type Store } from "@cruzventa/db";
@@ -29,7 +29,7 @@ export function BusinessForm({ store, t, business, confirmCurrency, saving, run,
   const form = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState<BusinessInput>(business ?? {
     name: "", phone: "", address: "", baseCurrency: "", secondCurrency: null, exchangeRate: null,
-    numberFormat: "comma-dot", pricesIncludeTax: true,
+    numberFormat: "comma-dot", pricesIncludeTax: true, cashRounding: 0,
   });
   const [rateText, setRateText] = useState(writeRate(draft.exchangeRate, draft.numberFormat));
   const [issues, setIssues] = useState<Issues<BusinessInput>>({});
@@ -48,7 +48,7 @@ export function BusinessForm({ store, t, business, confirmCurrency, saving, run,
     // The old rate was a price in the old currency. Picking the second currency swaps the two.
     const secondCurrency = draft.secondCurrency === baseCurrency ? draft.baseCurrency || null : draft.secondCurrency;
     setRateText("");
-    change({ baseCurrency, secondCurrency, exchangeRate: null });
+    change({ baseCurrency, secondCurrency, exchangeRate: null, cashRounding: 0 });
   }
 
   function submit(event: FormEvent) {
@@ -118,6 +118,12 @@ export function BusinessForm({ store, t, business, confirmCurrency, saving, run,
               if (rate !== null) setRateText(writeRate(rate, draft.numberFormat));
             }}
             onText={(text) => { setRateText(text); change({ exchangeRate: null }); }} />
+        )}
+        {business && (
+          <SelectField label={t("cash_rounding")} aside={t("optional")} note={t("cash_rounding_hint")} value={String(draft.cashRounding)}
+            onText={(value) => change({ cashRounding: Number(value) })}
+            options={[{ value: "0", label: t("cash_rounding_off") }, ...roundingSteps(draft.baseCurrency)
+              .map((step) => ({ value: String(step), label: formatMoney(step, draft.baseCurrency, draft.numberFormat, draft.secondCurrency) }))]} />
         )}
         {business && (
           <SelectField label={t("number_format")} aside={t("optional")} note={t("number_format_hint")} value={draft.numberFormat}

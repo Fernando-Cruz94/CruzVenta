@@ -1,0 +1,51 @@
+# Caja: turnos y corte
+
+## Abrir el turno
+
+1. Entra a **Caja** y toca **Abrir turno**.
+2. Escribe el dinero que hay en la caja, en cada moneda. Si no hay, deja cero.
+3. Toca **Abrir turno**.
+
+Para cobrar hace falta un turno abierto. Si lo olvidas, CruzVenta te lo pide al tocar **Cobrar**.
+
+Si ya hiciste un corte antes, un botón te deja usar lo que contaste esa vez.
+
+## Entradas y salidas
+
+Anota aquí el dinero que entra o sale de la caja **sin ser una venta**.
+
+- **Entrada:** cambio para la caja o dinero del dueño.
+- **Salida:** pago a un proveedor, retiro del dueño o un gasto de la tienda.
+
+Elige el motivo y escribe la cantidad. Si eliges **Otro**, escribe para qué fue. Un movimiento guardado no se borra: si te equivocas, anota el contrario.
+
+## Cambiar moneda
+
+Sirve cuando cambias dólares por córdobas (o al revés) con dinero de la caja.
+
+1. Toca **Cambiar moneda** y elige la que **sale**.
+2. Escribe cuánto sale. CruzVenta calcula cuánto entra con tu tipo de cambio.
+3. Si te dieron otra cantidad, corrígela. Guarda.
+
+## Hacer el corte
+
+1. Toca **Hacer corte**.
+2. Cuenta los billetes y las monedas, y escribe cuántos hay de cada uno.
+3. Lo que no esté en la lista, súmalo en **Otras monedas o billetes**.
+4. Toca **Terminar corte** y confirma.
+
+Mientras cuentas, no se ve cuánto debería haber. Aparece al terminar, con el resultado de cada moneda: **Cuadra**, **Faltan** o **Sobran**.
+
+Un corte terminado no se puede cambiar ni repetir. Si algo pasó en el turno, escríbelo en la **Nota** antes de terminar.
+
+## Cortes anteriores
+
+Están en la misma pantalla. Toca uno para ver el dinero inicial, las ventas, las entradas, las salidas y la diferencia.
+
+## Si olvidaste cerrar un turno
+
+Al día siguiente verás un aviso en **Vender** y en **Caja**. Haz el corte y abre un turno nuevo. Un turno que solo pasó de la medianoche no cuenta como olvidado.
+
+## Ventas de la versión anterior
+
+Las ventas que hiciste antes de que existieran los turnos siguen en **Ventas**, pero no entran en ningún corte.

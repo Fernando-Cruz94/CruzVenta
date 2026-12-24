@@ -13,7 +13,7 @@ function remember(version: string, data: string) {
 
 /** Shows the photo, or the first letter of the name over its category color. */
 export function ProductPhoto({ product, override, color, name, size }: {
-  product: Product | null; override?: PhotoChange; color: CategoryColor | undefined; name: string; size: "small" | "big";
+  product: Product | null; override?: PhotoChange; color: CategoryColor | undefined; name: string; size: "small" | "big" | "tile";
 }) {
   const { store } = useApp();
   const version = product?.photoVersion ?? null;
@@ -33,7 +33,7 @@ export function ProductPhoto({ product, override, color, name, size }: {
   const saved = version ? cache.get(version) ?? (loaded?.version === version ? loaded.data : null) : null;
   const data = override === undefined ? saved : override;
   return (
-    <span className={`photo ${size}`} data-color={color} aria-hidden="true">
+    <span className={`photo ${size === "tile" ? "tile-photo" : size}`} data-color={color} aria-hidden="true">
       {data ? <img src={data} alt="" /> : [...name.trim()][0]?.toUpperCase()}
     </span>
   );

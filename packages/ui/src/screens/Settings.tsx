@@ -5,6 +5,7 @@ import { Modal, Segments, TextField } from "../components.tsx";
 import { useApp, useDirty } from "../context.tsx";
 import { issueKey, useSaving } from "../form.ts";
 import { CATALOGS, LANGUAGE_NAMES, type Language } from "../i18n/index.ts";
+import { BackupPanel } from "./Backup.tsx";
 import { BusinessForm } from "./BusinessForm.tsx";
 
 export function Settings() {
@@ -30,6 +31,7 @@ export function Settings() {
             </label>
           )} />
         <Taxes />
+        <BackupPanel />
         <section className="panel stack">
           <h2>{t("appearance")}</h2>
           <Segments label={t("theme")} value={theme} onPick={setTheme}

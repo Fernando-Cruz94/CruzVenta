@@ -4,6 +4,7 @@ CLAUDE.local.md
 /Vision.md
 /Plan.md
 /Ideas-pendientes.md
+/README.md
 .claude/
 .impeccable/
 /privado/
@@ -28,6 +29,7 @@ google-services.json
 *.sqlite3
 *.bak
 *.bundle
+*.cruzventa
 
 # Installed packages and build output
 node_modules/

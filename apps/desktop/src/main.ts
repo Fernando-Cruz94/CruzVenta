@@ -1,9 +1,10 @@
-import { join, normalize, sep } from "node:path";
+import { basename, join, normalize, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, type IpcMainInvokeEvent } from "electron";
-import { migrate, SchemaError, type SqlValue, type Statement } from "@cruzventa/db";
+import { migrate, type SqlValue, type Statement } from "@cruzventa/db";
 import { NodeSqliteDriver } from "@cruzventa/db/node";
-import { ALL, BATCH } from "./channels.ts";
+import { NodeBackups } from "@cruzventa/db/node-backups";
+import { ALL, BACKUP_CREATE, BACKUP_LIST, BACKUP_PREPARE, BACKUP_RESTORE, BACKUP_SAVE, BATCH } from "./channels.ts";
 
 const ORIGIN = "app://cruzventa";
 const UI = join(__dirname, "ui");
@@ -17,6 +18,8 @@ protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: t
 
 let window: BrowserWindow | null = null;
 let driver: NodeSqliteDriver | null = null;
+let backups: NodeBackups;
+let databasePath = "";
 
 function serveInterface(): void {
   protocol.handle("app", async (request) => {
@@ -31,12 +34,69 @@ function serveInterface(): void {
   });
 }
 
-function connectDatabase(database: NodeSqliteDriver): void {
-  const trusted = (event: IpcMainInvokeEvent) => {
+/** Without a working file the program still opens, so the person can go back to a copy. */
+async function openDatabase(): Promise<void> {
+  try {
+    driver = new NodeSqliteDriver(databasePath);
+    // Upgrades run here, where a safety copy can be made. A failure is explained by the interface itself.
+    await migrate(driver);
+  } catch (error) {
+    console.warn(error);
+  }
+}
+
+function closeDatabase(): void {
+  driver?.close();
+  driver = null;
+}
+
+/** Everything the interface may ask for. Only its own page is listened to. */
+function handle<Args extends unknown[]>(channel: string, action: (...args: Args) => unknown): void {
+  ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
     if (event.senderFrame?.origin !== ORIGIN) throw new Error("Untrusted sender");
+    return action(...(args as Args));
+  });
+}
+
+const FILE_TYPES = [{ name: "CruzVenta", extensions: ["cruzventa"] }];
+
+function connectDatabase(): void {
+  const database = () => {
+    if (!driver) throw new Error("The database is not open");
+    return driver;
   };
-  ipcMain.handle(ALL, (event, sql: string, params?: SqlValue[]) => { trusted(event); return database.all(sql, params); });
-  ipcMain.handle(BATCH, (event, statements: Statement[]) => { trusted(event); return database.batch(statements); });
+  handle(ALL, (sql: string, params?: SqlValue[]) => database().all(sql, params));
+  handle(BATCH, (statements: Statement[]) => database().batch(statements));
+
+  handle(BACKUP_LIST, () => backups.list());
+  handle(BACKUP_CREATE, (reason: string) => {
+    if (reason !== "daily" && reason !== "shift") throw new Error("Unknown reason");
+    return backups.create(reason);
+  });
+  handle(BACKUP_SAVE, async (suggestedName: string) => {
+    const defaultPath = join(app.getPath("documents"), basename(suggestedName));
+    const { canceled, filePath } = await dialog.showSaveDialog(window!, { defaultPath, filters: FILE_TYPES });
+    if (canceled || !filePath) return false;
+    await backups.export(filePath);
+    return true;
+  });
+  handle(BACKUP_PREPARE, async (name: string | null) => {
+    if (name !== null) return backups.prepare({ name });
+    const { canceled, filePaths } = await dialog.showOpenDialog(window!, { properties: ["openFile"], filters: FILE_TYPES });
+    return canceled || !filePaths[0] ? { status: "cancelled" } : backups.prepare({ path: filePaths[0] });
+  });
+  handle(BACKUP_RESTORE, async () => {
+    // A copy in progress is still reading the data.
+    await backups.idle();
+    const healthy = driver !== null;
+    closeDatabase();
+    try {
+      backups.replace({ healthy });
+    } finally {
+      await openDatabase();
+    }
+    setImmediate(() => window?.webContents.reload());
+  });
 }
 
 function createWindow(): void {
@@ -44,7 +104,8 @@ function createWindow(): void {
     width: 1280, height: 800, minWidth: 420, minHeight: 520, show: false, title: "CruzVenta", backgroundColor: "#edf0f5",
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
-  window.once("ready-to-show", () => window?.show());
+  // During the checks it must not take the keyboard from whoever is using the computer.
+  window.once("ready-to-show", () => (testFolder ? window?.showInactive() : window?.show()));
   window.on("closed", () => { window = null; });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
@@ -54,11 +115,11 @@ function createWindow(): void {
 async function begin(): Promise<void> {
   Menu.setApplicationMenu(null);
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
-  driver = new NodeSqliteDriver(join(app.getPath("userData"), "data", "cruzventa.db"));
-  // Upgrades run here, where a safety copy can be made. A failure is explained by the interface itself.
-  await migrate(driver).catch((error: unknown) => { if (!(error instanceof SchemaError)) throw error; });
+  databasePath = join(app.getPath("userData"), "data", "cruzventa.db");
+  backups = new NodeBackups(databasePath, join(__dirname, "backup-worker.cjs"));
+  await openDatabase();
   serveInterface();
-  connectDatabase(driver);
+  connectDatabase();
   createWindow();
 }
 
@@ -67,11 +128,13 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (window?.isMinimized()) window.restore();
-    window?.focus();
+    if (!window) return createWindow();
+    if (window.isMinimized()) window.restore();
+    window.focus();
   });
-  app.on("window-all-closed", () => app.quit());
-  app.on("will-quit", () => driver?.close());
+  // The copy made at the end of a shift is finished even if the window is closed right away.
+  app.on("window-all-closed", () => void backups.idle().then(() => { if (!window) app.quit(); }));
+  app.on("will-quit", closeDatabase);
   app.whenReady().then(begin).catch((error: unknown) => {
     console.error(error);
     dialog.showErrorBox(

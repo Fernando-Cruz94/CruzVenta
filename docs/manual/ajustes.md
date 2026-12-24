@@ -17,8 +17,9 @@ Toca **Empezar**.
 
 Entra a **Ajustes**, cambia lo que necesites y toca **Guardar**.
 
-- **La moneda principal** se puede cambiar aunque ya tengas productos. CruzVenta te pregunta antes. Los precios conservan su número y **no se convierten**: C$ 18.00 pasa a ser US$ 18.00. Después, revisa tus precios y escribe el nuevo tipo de cambio.
+- **La moneda principal** se puede cambiar aunque ya tengas productos. CruzVenta te pregunta antes. Los precios conservan su número y **no se convierten**: C$ 18.00 pasa a ser US$ 18.00. Las ventas terminadas no cambian. Después, revisa tus precios y escribe el nuevo tipo de cambio.
 - **El tipo de cambio** lo actualizas tú cuando cambie. CruzVenta no lo busca en internet.
+- **El redondeo del efectivo** es opcional. Sirve si no manejas monedas pequeñas: redondea el total y el cambio.
 - **El formato de los números** es opcional. Cámbialo solo si usas la coma para los centavos (1.234,50).
 
 ## Impuestos
@@ -39,4 +40,4 @@ Elige el tema Claro, Oscuro o igual que el equipo, y el idioma. Se guardan solo 
 
 ## Dónde están tus datos
 
-Todo se guarda en tu equipo. Esta versión **todavía no hace copias de seguridad**: úsala solo para probar, con datos inventados.
+Todo se guarda en tu equipo y nada se envía a internet. En **Respaldo** puedes guardar una copia en otro lugar y recuperarla. Lo explica la página [Respaldo](respaldo.md).

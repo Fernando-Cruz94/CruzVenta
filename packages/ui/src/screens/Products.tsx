@@ -3,56 +3,19 @@ import { formatMoney, unitProfit, type Business, type Category, type Product, ty
 import { Icon } from "../components.tsx";
 import { useApp } from "../context.tsx";
 import type { Translate } from "../i18n/index.ts";
+import { useProductList } from "../productList.ts";
 import { CategoriesDialog } from "./Categories.tsx";
+import { CategoryBar } from "./CategoryBar.tsx";
 import { ProductForm } from "./ProductForm.tsx";
 import { ProductPhoto } from "./ProductPhoto.tsx";
 
-const PAGE = 60;
-
 export function Products() {
   const { store, business, t, notify, confirmLeave } = useApp();
-  const [text, setText] = useState("");
-  const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [list, setList] = useState<{ items: Product[]; total: number; any: boolean } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { text, categoryId, list, failed, load, scroller, end, search, pickCategory } = useProductList();
   const [categories, setCategories] = useState<Category[]>([]);
   const [taxes, setTaxes] = useState<Tax[]>([]);
   const [open, setOpen] = useState<{ product: Product | null; key: string } | null>(null);
   const [managing, setManaging] = useState(false);
-  const request = useRef(0);
-  const shown = useRef(0);
-  const scroller = useRef<HTMLDivElement>(null);
-  const end = useRef<HTMLDivElement>(null);
-
-  /** Reads the list again, keeping as many products as were on screen. */
-  const load = useCallback(async () => {
-    const mine = ++request.current;
-    try {
-      const [items, total, any] = await Promise.all([
-        store.listProducts({ text, categoryId, limit: Math.max(PAGE, shown.current) }), store.countProducts({ text, categoryId }), store.countProducts(),
-      ]);
-      // An older, slower search must not replace a newer one.
-      if (mine === request.current) { setList({ items, total, any: any > 0 }); setFailed(false); }
-    } catch (error) {
-      console.error(error);
-      if (mine === request.current) setFailed(true);
-    }
-  }, [store, text, categoryId]);
-  useEffect(() => void load(), [load]);
-  useEffect(() => { shown.current = list?.items.length ?? 0; }, [list]);
-
-  const loadMore = useCallback(async () => {
-    const mine = request.current;
-    const offset = shown.current;
-    try {
-      const next = await store.listProducts({ text, categoryId, limit: PAGE, offset });
-      if (mine !== request.current) return;
-      setList((old) => (old && old.items.length === offset ? { ...old, items: [...old.items, ...next] } : old));
-    } catch (error) {
-      console.error(error);
-      notify("error_load", true);
-    }
-  }, [store, text, categoryId, notify]);
 
   const loadCategories = useCallback(
     () => store.listCategories().then(setCategories, () => notify("error_load", true)), [store, notify]);
@@ -61,21 +24,6 @@ export function Products() {
     store.listTaxes().then(setTaxes, () => notify("error_load", true));
   }, [store, loadCategories, notify]);
 
-  const hasMore = list !== null && list.items.length < list.total;
-  useEffect(() => {
-    if (!hasMore || !end.current) return;
-    const observer = new IntersectionObserver(
-      (entries) => { if (entries.some((entry) => entry.isIntersecting)) void loadMore(); },
-      { root: scroller.current, rootMargin: "400px" });
-    observer.observe(end.current);
-    return () => observer.disconnect();
-  }, [hasMore, list, loadMore]);
-
-  function filter(change: () => void) {
-    shown.current = 0;
-    change();
-    scroller.current?.scrollTo(0, 0);
-  }
   const openId = useRef<string | undefined>(undefined);
   openId.current = open?.product?.id;
   const show = useCallback(async (product: Product | null) => {
@@ -85,7 +33,7 @@ export function Products() {
   async function afterCategories() {
     const fresh = await store.listCategories();
     setCategories(fresh);
-    if (categoryId && !fresh.some((c) => c.id === categoryId)) setCategoryId(null);
+    if (categoryId && !fresh.some((c) => c.id === categoryId)) pickCategory(null);
     else await load();
   }
 
@@ -103,17 +51,10 @@ export function Products() {
           <button type="button" className="button primary" onClick={() => void show(null)}><Icon name="plus" />{t("product_new")}</button>
         </div>
         <input className="input" type="search" placeholder={t("product_search")} aria-label={t("product_search")} value={text} autoComplete="off"
-          onChange={(event) => { const value = event.target.value; filter(() => setText(value)); }} />
-        <div className="categories">
-          {categories.length > 0 && (
-            <button type="button" className="category" data-color="slate" aria-pressed={categoryId === null} onClick={() => filter(() => setCategoryId(null))}>{t("category_all")}</button>
-          )}
-          {categories.map((category) => (
-            <button key={category.id} type="button" className="category" data-color={category.color} aria-pressed={categoryId === category.id}
-              onClick={() => filter(() => setCategoryId(category.id))}>{category.name}</button>
-          ))}
+          onChange={(event) => search(event.target.value)} />
+        <CategoryBar categories={categories} value={categoryId} onPick={pickCategory}>
           <button type="button" className="category manage" onClick={() => setManaging(true)}>{t("categories_manage")}</button>
-        </div>
+        </CategoryBar>
         <div className="scroller" ref={scroller}>
           {failed && (
             <div className="empty"><p>{t("error_load")}</p><button type="button" className="button" onClick={() => void load()}>{t("retry")}</button></div>

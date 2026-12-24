@@ -80,7 +80,7 @@ describe("money math", () => {
 describe("validation", () => {
   const business: BusinessInput = {
     name: "Tienda", phone: "", address: "", baseCurrency: "NIO", secondCurrency: "USD",
-    exchangeRate: 36_600_000, numberFormat: "comma-dot", pricesIncludeTax: true,
+    exchangeRate: 36_600_000, numberFormat: "comma-dot", pricesIncludeTax: true, cashRounding: 0,
   };
   it("checks the business", () => {
     expect(checkBusiness(business)).toEqual({});

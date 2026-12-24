@@ -35,7 +35,7 @@ try {
 
   const start = performance.now();
   ({ app, page } = await launch());
-  await page.locator(".product-row").first().waitFor();
+  await page.locator(".tile").first().waitFor();
   console.log(`Open the program: ${Math.round(performance.now() - start)} ms`);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
@@ -46,6 +46,24 @@ try {
     console.log(`${label}: ${ms} ms`);
     assert.ok(ms < limit, `${label} is too slow`);
   };
+  // Thirty different products as fast as the page allows, after scrolling through many.
+  const selling = await page.evaluate(async () => {
+    const box = document.querySelector(".tiles-box");
+    while (document.querySelectorAll(".tile").length < 600) { box.scrollTop = box.scrollHeight; await new Promise(requestAnimationFrame); }
+    const times = [];
+    for (const tile of [...document.querySelectorAll(".tile")].slice(0, 30)) {
+      const from = performance.now();
+      tile.click();
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      times.push(performance.now() - from);
+    }
+    return { worst: Math.round(Math.max(...times)), usual: Math.round(times.sort((a, b) => a - b)[15]), lines: document.querySelectorAll(".ticket-line").length };
+  });
+  console.log(`Add a product to a sale, slowest of 30: ${selling.worst} ms, usual: ${selling.usual} ms`);
+  assert.equal(selling.lines, 30);
+  assert.ok(selling.worst < 250, "Selling is too slow");
+  await page.getByRole("button", { name: "Productos", exact: true }).click();
   const search = page.getByLabel("Buscar por nombre o código");
   await timed("Search", 800, async () => { await search.fill("4999"); await page.getByText("1 producto", { exact: true }).waitFor(); });
   await search.fill("");
