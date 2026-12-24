@@ -1,10 +1,10 @@
 import {
-  checkFreeItem, cleanText, isSaleValid, lineAmounts, rateOf, saleAmounts, settleCash,
-  type Business, type CashPayment, type Minor,
+  checkFreeItem, cleanText, isSaleValid, lineAmounts, rateOf, saleAmounts, settleCash, stockQuantity,
+  type Business, type CashPayment, type Minor, type Unit,
 } from "@cruzventa/core";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
-import { insertRow, OPEN_SHIFT } from "./rows.ts";
+import { insertRow, moveStock, OPEN_SHIFT } from "./rows.ts";
 
 /** What the sale needs to remember about a line. Catalog lines read the rest from the product. */
 export interface OpenLineInput {
@@ -15,8 +15,15 @@ export interface OpenLineInput {
   price: Minor;
   taxId: string | null;
   quantity: number;
+  /** Null or left out when it is the product itself. */
+  presentationId?: string | null;
 }
 export interface OpenLine extends OpenLineInput {
+  presentationId: string | null;
+  presentationName: string | null;
+  /** How much of the product each one holds. */
+  units: number;
+  unit: Unit;
   /** Null when nobody wrote it down, which is not the same as free. */
   cost: Minor | null;
   taxName: string | null;
@@ -43,6 +50,7 @@ export interface Sale {
 export interface SaleLine {
   id: string;
   name: string;
+  presentationName: string | null;
   price: Minor;
   quantity: number;
   tax: Minor;
@@ -66,9 +74,11 @@ const SALE_COLUMNS = `id, number, created_at AS createdAt, base_currency AS base
   exchange_rate AS exchangeRate, total, tax, rounding FROM sales`;
 
 const OPEN_LINES = `SELECT l.id, l.sale_id AS saleId, l.product_id AS productId, COALESCE(p.name, l.name) AS name,
-  COALESCE(p.price, l.price) AS price, NULLIF(p.cost, 0) AS cost, t.id AS taxId, t.name AS taxName,
+  COALESCE(v.price, p.price, l.price) AS price, NULLIF((p.cost * COALESCE(v.units, 1000) + 500) / 1000, 0) AS cost,
+  v.id AS presentationId, v.name AS presentationName, COALESCE(v.units, 1000) AS units, COALESCE(p.unit, 'unit') AS unit, t.id AS taxId, t.name AS taxName,
   COALESCE(t.rate, 0) AS taxRate, l.quantity
   FROM open_sale_lines l LEFT JOIN products p ON p.id = l.product_id
+  LEFT JOIN product_presentations v ON v.id = l.presentation_id
   LEFT JOIN taxes t ON t.id = CASE WHEN l.product_id IS NULL THEN l.tax_id ELSE p.tax_id END`;
 
 export class Sales {
@@ -106,7 +116,7 @@ export class Sales {
       this.insert("open_sales", { id: sale.id, slot: sale.slot }, now),
       ...sale.lines.map((line, position) => this.insert("open_sale_lines", {
         id: line.id, sale_id: sale.id, position, product_id: line.productId,
-        name: line.productId ? null : cleanText(line.name), price: line.productId ? null : line.price,
+        presentation_id: line.presentationId ?? null, name: line.productId ? null : cleanText(line.name), price: line.productId ? null : line.price,
         tax_id: line.productId ? null : line.taxId, quantity: line.quantity,
       }, now)),
     ]);
@@ -132,6 +142,7 @@ export class Sales {
     ]);
     if (!business || !isSaleValid(lines, business.pricesIncludeTax)) throw new StoreError("invalid");
     if (lines.some((line) => !line.productId && Object.keys(checkFreeItem(line)).length)) throw new StoreError("invalid");
+    if (lines.some((line) => stockQuantity(line.quantity, line.units) === null)) throw new StoreError("invalid");
     const { total, tax } = saleAmounts(lines, business.pricesIncludeTax);
     if (total !== expectedTotal) throw new StoreError("sale_changed");
     const cash = settleCash(total, business, payment);
@@ -152,12 +163,17 @@ export class Sales {
           params: [id, this.deviceId, business.baseCurrency, business.secondCurrency, business.exchangeRate, business.pricesIncludeTax ? 1 : 0,
             total, tax, cash.rounding, this.deviceId, now, now, this.deviceId],
         },
-        ...lines.map((line, position) => {
+        ...lines.flatMap((line, position) => {
           const amounts = lineAmounts(line, business.pricesIncludeTax);
-          return this.insert("sale_lines", {
-            id: crypto.randomUUID(), sale_id: id, position, product_id: line.productId, name: line.name, price: line.price, cost: line.cost,
+          const lineId = crypto.randomUUID();
+          const sold = line.productId ? stockQuantity(line.quantity, line.units) : null;
+          const saved = this.insert("sale_lines", {
+            id: lineId, sale_id: id, presentation_id: line.presentationId, presentation_name: line.presentationName, stock_quantity: sold, position, product_id: line.productId, name: line.name, price: line.price, cost: line.cost,
             quantity: line.quantity, tax_name: line.taxName, tax_rate: line.taxRate, tax: amounts.tax, total: amounts.total,
           }, now);
+          return sold === null ? [saved] : [saved, moveStock({
+            productId: line.productId!, kind: "sale", quantity: { sql: "-?", params: [sold] }, saleLineId: lineId,
+          }, crypto.randomUUID(), now, this.deviceId)];
         }),
         pay("received", payment.currency, payment.received, cash.receivedBase),
         ...(cash.change > 0 ? [pay("change", payment.changeCurrency, cash.change, cash.changeBase)] : []),
@@ -190,7 +206,7 @@ export class Sales {
   async get(id: string): Promise<SaleDetail | null> {
     const [sales, lines, payments] = await Promise.all([
       this.driver.all<Sale>(`SELECT ${SALE_COLUMNS} WHERE id = ?`, [id]),
-      this.driver.all<SaleLine>(`SELECT id, name, price, quantity, tax, total FROM sale_lines WHERE sale_id = ? ORDER BY position`, [id]),
+      this.driver.all<SaleLine>(`SELECT id, name, presentation_name AS presentationName, price, quantity, tax, total FROM sale_lines WHERE sale_id = ? ORDER BY position`, [id]),
       this.driver.all<Payment>(
         `SELECT id, kind, method, currency, exchange_rate AS exchangeRate, amount, base_amount AS baseAmount
           FROM payments WHERE sale_id = ? ORDER BY kind DESC, id`, [id]),

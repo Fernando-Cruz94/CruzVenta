@@ -18,6 +18,16 @@ En una pantalla pequeña, la venta se abre con el botón **Ver venta**.
 
 Escribe parte del nombre o el código, o toca una categoría. Si escribes el código completo y presionas **Enter**, el producto se agrega solo.
 
+También puedes leer el código de barras con la cámara, con el botón que está junto al buscador. Si el código no existe, CruzVenta te deja crear el producto en ese momento, con el código ya puesto. Más detalles en [Inventario](inventario.md).
+
+## Cajas, unidades y media libra
+
+Si un producto tiene presentaciones, al tocarlo eliges cuál vendes. Si lees el código de la caja, se agrega la caja sin preguntar.
+
+En los productos por peso o medida, toca el número de la venta para escribir la cantidad, como 0.75.
+
+Si vendes más de lo que hay anotado, aparece **En inventario** en rojo. Puedes terminar la venta.
+
 ## Cobrar algo que no está en tus productos
 
 - **Precio libre:** para algo de una sola vez. Escribe el precio y, si quieres, qué es.

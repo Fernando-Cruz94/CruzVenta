@@ -232,3 +232,20 @@ h3 { font-size: 16px; line-height: 1.3; padding-bottom: 4px; }
   .count-row { gap: 8px; grid-template-columns: 58px auto minmax(0, 1fr); }
   .count-currencies .panel { padding: 14px; }
 }
+
+/* Stock and camera */
+.search-row { display: flex; gap: 8px; }
+.search-row .input { flex: 1; }
+.picker { height: min(50vh, 420px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-small); }
+.scanner { display: grid; place-items: center; overflow: hidden; height: min(52vh, 380px); border-radius: var(--radius); background: var(--veil); }
+.scanner video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.scan-message { min-height: 1.5em; font-weight: 600; text-align: center; overflow-wrap: anywhere; }
+.code-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+.code-row > .button { margin-top: 27px; }
+.group { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+.group .list-row { padding: 4px 0; }
+.choices { display: flex; flex-direction: column; gap: 8px; }
+.choices .button { justify-content: space-between; min-height: 60px; text-align: left; }
+.tile-stock { font-size: 13px; color: var(--muted); }
+.tile-stock.loss, .ticket-line .loss { color: var(--danger); font-weight: 600; }
+progress { width: 100%; height: 10px; accent-color: var(--primary); }

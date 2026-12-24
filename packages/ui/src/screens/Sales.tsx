@@ -60,7 +60,7 @@ export function Sales() {
           <div>
             {open.lines.map((line) => (
               <div className="detail-row" key={line.id}>
-                <span>{line.name}<br /><small className="muted">{quantity(line.quantity)} × {money(line.price, open.baseCurrency, open)}</small></span>
+                <span>{line.presentationName ? `${line.name} · ${line.presentationName}` : line.name}<br /><small className="muted">{quantity(line.quantity)} × {money(line.price, open.baseCurrency, open)}</small></span>
                 <span>{money(line.total, open.baseCurrency, open)}</span>
               </div>
             ))}

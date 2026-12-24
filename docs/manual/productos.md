@@ -12,7 +12,19 @@ Lo demás es opcional:
 - **Foto:** elige una del equipo o, en Android, tómala con la cámara. CruzVenta guarda una copia pequeña.
 - **Categoría:** sirve para encontrar los productos más rápido.
 - **Código:** el del código de barras o uno tuyo. No se puede repetir.
+- **Se vende por:** unidad, o peso y medida, como libra. Con peso o medida puedes vender partes, como 0.75.
+- **Existencias:** cuántas hay. Lo explica la página [Inventario](inventario.md).
 - **Impuesto:** aparece si agregaste alguno en Ajustes.
+
+## Vender lo mismo por caja y por unidad
+
+1. En el producto, toca **Nueva presentación**.
+2. Escribe el nombre, como "Caja", cuántas **contiene** y su precio. Si tiene su propio código de barras, agrégalo.
+3. Toca **Agregar** y luego **Guardar**.
+
+Para media libra de un producto que se vende por libra, escribe que contiene 0.5.
+
+Todas descuentan de las mismas existencias: vender una caja de 24 descuenta 24 unidades.
 
 ## Cuánto ganas
 

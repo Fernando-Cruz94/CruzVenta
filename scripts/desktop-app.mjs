@@ -14,9 +14,11 @@ export const problems = [];
 export let app;
 export let page;
 
-export async function launch() {
+/** With `film`, that video is what the camera sees. */
+export async function launch({ film } = {}) {
+  const camera = film ? ["--use-fake-device-for-media-stream", `--use-file-for-fake-video-capture=${film}`] : [];
   app = await _electron.launch({
-    executablePath: packaged ?? electronPath, args: packaged ? [] : [resolve("apps/desktop")],
+    executablePath: packaged ?? electronPath, args: [...(packaged ? [] : [resolve("apps/desktop")]), ...camera],
     env: { ...process.env, CRUZVENTA_DATA_DIR: data },
   });
   page = await app.firstWindow();

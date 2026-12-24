@@ -4,7 +4,7 @@
 
 Necesitas Windows 10 o posterior.
 
-1. Abre **CruzVenta-0.0.1-instalador.exe**.
+1. Abre **CruzVenta-0.0.2-instalador.exe**.
 2. Puede aparecer el aviso **"Windows protegió su PC"**. Sale porque el programa no tiene una firma digital, que cuesta dinero. Si el archivo te lo dio quien te instala CruzVenta, toca **Más información** y luego **Ejecutar de todas formas**.
 3. CruzVenta se instala y se abre solo. Queda un acceso directo en el escritorio.
 
@@ -12,7 +12,7 @@ Necesitas Windows 10 o posterior.
 
 Necesitas Android 8 o posterior.
 
-1. Copia **CruzVenta-0.0.1.apk** a la tablet y ábrelo.
+1. Copia **CruzVenta-0.0.2.apk** a la tablet y ábrelo.
 2. Android te pedirá permiso para instalar desde ahí. Actívalo solo para esa aplicación.
 3. Si aparece un aviso de Play Protect, toca **Más detalles** y luego **Instalar de todas formas**.
 

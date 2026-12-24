@@ -1,7 +1,7 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  checkProduct, formatMoney, formatScaled, getCurrency, parseMoney, taxOf, unitProfit,
-  type Category, type Issue, type Product, type ProductInput, type Tax,
+  checkProduct, formatMoney, formatScaled, getCurrency, parseMoney, taxOf, unitProfit, UNITS,
+  type Category, type Issue, type PresentationInput, type Product, type ProductInput, type Tax, type Unit,
 } from "@cruzventa/core";
 import { StoreError, type PhotoChange } from "@cruzventa/db";
 import { Icon, SelectField, TextField } from "../components.tsx";
@@ -9,12 +9,18 @@ import { useApp, useBack, useDirty } from "../context.tsx";
 import { focusFirstError, issueKey, useSaving } from "../form.ts";
 import { shrinkPhoto } from "../photo.ts";
 import { CategoryDialog } from "./Categories.tsx";
+import { useQuantity } from "../quantity.ts";
+import { PresentationDialog } from "./PresentationDialog.tsx";
 import { ProductPhoto } from "./ProductPhoto.tsx";
+import { ScanButton } from "./Scanner.tsx";
+import { StockDialog, useStockText } from "./StockDialogs.tsx";
 
 type ProductIssues = Partial<Record<keyof ProductInput, Issue | "code_taken">>;
 
-export function ProductForm({ product, categoryId, categories, taxes, onSaved, onRemoved, onClose, onCategory }: {
+export function ProductForm({ product, code: newCode = "", categoryId, categories, taxes, onSaved, onRemoved, onClose, onCategory, onStock }: {
   product: Product | null;
+  /** Code to start a new product with. */
+  code?: string;
   /** Category to start a new product with. */
   categoryId: string | null;
   categories: Category[];
@@ -23,9 +29,12 @@ export function ProductForm({ product, categoryId, categories, taxes, onSaved, o
   onRemoved(): void;
   onClose(): void;
   onCategory(): Promise<void>;
+  onStock(): void;
 }) {
   const { store, platform, business, t, notify, ask, confirmLeave } = useApp();
   const { saving, run } = useSaving();
+  const quantity = useQuantity();
+  const stockText = useStockText();
   const form = useRef<HTMLFormElement>(null);
   const { decimals } = getCurrency(business.baseCurrency);
   const format = business.numberFormat;
@@ -34,14 +43,29 @@ export function ProductForm({ product, categoryId, categories, taxes, onSaved, o
 
   const [draft, setDraft] = useState({
     name: product?.name ?? "",
-    code: product?.code ?? "",
+    code: product?.code ?? newCode,
     categoryId: product ? product.categoryId : categoryId,
     taxId: product?.taxId ?? null,
     cost: product?.cost ? write(product.cost) : "",
     price: product ? write(product.price) : "",
+    unit: product?.unit ?? ("unit" as Unit),
+    tracked: product ? product.stock !== null : false,
+    startStock: "",
+    minStock: product?.minStock != null ? quantity.write(product.minStock) : "",
   });
+  // Moved from here, the stock changes while the form is open.
+  const [current, setCurrent] = useState(product);
+  const [showStock, setShowStock] = useState(false);
+  const isTracked = current !== null && current.stock !== null;
+  /** Undefined until they are read: saving then leaves them as they are. */
+  const [presentations, setPresentations] = useState<PresentationInput[] | undefined>(product?.presentationCount ? undefined : []);
+  const [presentation, setPresentation] = useState<{ value: PresentationInput | null } | null>(null);
+  useEffect(() => {
+    if (!product?.presentationCount) return;
+    store.presentations(product.id).then(setPresentations, (error: unknown) => { console.error(error); notify("presentations_failed", true); });
+  }, [store, product, notify]);
   const [photo, setPhoto] = useState<PhotoChange>(undefined);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(newCode !== "");
   const [issues, setIssues] = useState<ProductIssues>({});
   const [newCategory, setNewCategory] = useState(false);
   useDirty("product", dirty);
@@ -77,7 +101,13 @@ export function ProductForm({ product, categoryId, categories, taxes, onSaved, o
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const input: ProductInput = { ...draft, code: draft.code.trim() || null, cost: cost ?? -1, price: price ?? -1 };
+    const amount = (text: string) => quantity.read(text) ?? -1;
+    const input: ProductInput = {
+      name: draft.name, categoryId: draft.categoryId, taxId: draft.taxId, code: draft.code.trim() || null, cost: cost ?? -1, price: price ?? -1,
+      unit: draft.unit, tracked: draft.tracked, presentations,
+      ...(draft.tracked && !isTracked && { startStock: draft.startStock.trim() ? amount(draft.startStock) : 0 }),
+      ...(draft.tracked && { minStock: draft.minStock.trim() ? amount(draft.minStock) : null }),
+    };
     const found = checkProduct(input);
     setIssues(found);
     if (Object.keys(found).length) return focusFirstError(form.current);
@@ -89,6 +119,11 @@ export function ProductForm({ product, categoryId, categories, taxes, onSaved, o
         onSaved(saved);
       } catch (error) {
         if (!(error instanceof StoreError && error.reason === "code_taken")) throw error;
+        if (error.detail !== null && error.detail !== input.code) {
+          const owner = presentations?.find((item) => item.code?.trim() === error.detail);
+          notify("issue_code_taken", true);
+          if (owner) return setPresentation({ value: owner });
+        }
         setIssues({ code: "code_taken" });
         focusFirstError(form.current);
       }
@@ -102,7 +137,7 @@ export function ProductForm({ product, categoryId, categories, taxes, onSaved, o
 
   const problem = (key: keyof ProductInput) => {
     const issue = issues[key];
-    return issue && t(issueKey(issue), { example: write(12.5 * 10 ** decimals) });
+    return issue && t(issueKey(issue), { example: issue === "stock_quantity" ? quantity.write(12_000) : write(12.5 * 10 ** decimals) });
   };
   const taxRate = taxes.find((tax) => tax.id === draft.taxId)?.rate ?? 0;
   const included = business.pricesIncludeTax;
@@ -135,11 +170,48 @@ export function ProductForm({ product, categoryId, categories, taxes, onSaved, o
           <SelectField label={t("product_category")} value={draft.categoryId ?? ""} onText={(id) => change({ categoryId: id || null })}
             options={[{ value: "", label: t("category_none") }, ...categories.map((c) => ({ value: c.id, label: c.name }))]} />
           <button type="button" className="button" onClick={() => setNewCategory(true)}>{t("category_new")}</button>
-          <TextField label={t("product_code")} aside={t("optional")} maxLength={64} value={draft.code} error={problem("code")} onText={(code) => change({ code })}
-            onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
+          <div className="code-row">
+            <TextField label={t("product_code")} aside={t("optional")} maxLength={64} value={draft.code} error={problem("code")} onText={(code) => change({ code })}
+              onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
+            <ScanButton onCode={async (code) => { change({ code }); return null; }} />
+          </div>
           {taxes.length > 0 && (
             <SelectField label={t("product_tax")} value={draft.taxId ?? ""} onText={(id) => change({ taxId: id || null })}
               options={[{ value: "", label: t("product_tax_none") }, ...taxes.map((tax) => ({ value: tax.id, label: tax.name }))]} />
+          )}
+          <SelectField label={t("unit")} value={draft.unit} onText={(unit) => change({ unit: unit as Unit })} options={UNITS.map((unit) => ({ value: unit, label: t(`unit_${unit}`) }))} />
+          <section className="group">
+            <h3>{t("stock")}</h3>
+            {isTracked && draft.tracked && (
+              <>
+                <b className={current.stock! <= 0 ? "loss" : undefined}>{stockText(current.stock!, current.unit)}</b>
+                <button type="button" className="button" onClick={() => setShowStock(true)}>{t("stock_open")}</button>
+              </>
+            )}
+            <label className="check">
+              <input type="checkbox" checked={draft.tracked} onChange={(event) => change({ tracked: event.target.checked })} />
+              <span>{t("stock_track")}<br /><small className="muted">{t(isTracked && !draft.tracked ? "stock_untrack_hint" : "stock_track_hint")}</small></span>
+            </label>
+            {draft.tracked && !isTracked && (
+              <TextField label={t("stock_now")} inputMode="decimal" placeholder={quantity.write(0)} value={draft.startStock} error={problem("startStock")} onText={(startStock) => change({ startStock })} />
+            )}
+            {draft.tracked && (
+              <TextField label={t("stock_min")} aside={t("optional")} note={t("stock_min_hint")} inputMode="decimal" value={draft.minStock} error={problem("minStock")} onText={(minStock) => change({ minStock })} />
+            )}
+          </section>
+          {presentations && (
+            <section className="group">
+              <h3>{t("presentations")}</h3>
+              <p className="field-note">{t("presentations_hint")}</p>
+              {presentations.map((item) => (
+                <div className="list-row" key={item.id}>
+                  <span>{t("presentation_holds", { name: item.name, amount: quantity.show(item.units, draft.unit) })}<br /><b>{money(item.price)}</b></span>
+                  <button type="button" className="button" onClick={() => setPresentation({ value: item })}>{t("edit")}</button>
+                  <button type="button" className="button icon-only" aria-label={`${t("remove")}: ${item.name}`} onClick={() => { setPresentations(presentations.filter((one) => one !== item)); setDirty(true); }}><Icon name="close" /></button>
+                </div>
+              ))}
+              <button type="button" className="button" onClick={() => setPresentation({ value: null })}>{t("presentation_new")}</button>
+            </section>
           )}
           {product && <button type="button" className="button danger" onClick={() => void remove()}>{t("product_remove")}</button>}
         </div>
@@ -147,6 +219,16 @@ export function ProductForm({ product, categoryId, categories, taxes, onSaved, o
           <button className="button primary large" aria-disabled={saving}>{t(saving ? "saving" : "save")}</button>
         </div>
       </form>
+      {showStock && current && <StockDialog product={current} onClose={() => setShowStock(false)} onChanged={(fresh) => { setCurrent(fresh); onStock(); }} />}
+      {presentation && (
+        <PresentationDialog value={presentation.value} unit={draft.unit} cost={cost ?? 0} taxRate={taxRate} onClose={() => setPresentation(null)}
+          onSave={(value) => {
+            const old = presentations ?? [];
+            setPresentations(old.some((item) => item.id === value.id) ? old.map((item) => (item.id === value.id ? value : item)) : [...old, value]);
+            setPresentation(null);
+            setDirty(true);
+          }} />
+      )}
       {newCategory && (
         <CategoryDialog category={null} used={categories.map((c) => c.color)} onClose={() => setNewCategory(false)}
           onSaved={(id) => { setNewCategory(false); void onCategory().then(() => change({ categoryId: id })); }} />

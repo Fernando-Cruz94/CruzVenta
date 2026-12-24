@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  dueInSecond, formatMoney, formatScaled, lineAmounts, QUANTITY_SCALE, saleAmounts,
-  type Business, type Category, type CategoryColor, type Product, type Tax,
+  dueInSecond, formatMoney, formatScaled, lineAmounts, looksLikeBarcode, QUANTITY_SCALE, saleAmounts, sellsParts,
+  type Business, type Category, type CategoryColor, type Presentation, type Product, type Tax,
 } from "@cruzventa/core";
 import type { OpenLine } from "@cruzventa/db";
 import { Icon } from "../components.tsx";
@@ -9,15 +9,18 @@ import { useApp, useBack } from "../context.tsx";
 import { useSaving } from "../form.ts";
 import type { Translate } from "../i18n/index.ts";
 import { useProductList } from "../productList.ts";
+import { useQuantity } from "../quantity.ts";
 import { CategoryBar } from "./CategoryBar.tsx";
-import { useOpenSales } from "./openSales.ts";
+import { takenBy, useOpenSales } from "./openSales.ts";
 import { Pay } from "./Pay.tsx";
 import { ProductPhoto } from "./ProductPhoto.tsx";
 import { OpenShiftDialog } from "./ShiftDialogs.tsx";
 import { ForgottenShift } from "./Notices.tsx";
-import { FreePriceDialog, QuantityDialog, QuickProductDialog } from "./SellDialogs.tsx";
+import { ScanButton } from "./Scanner.tsx";
+import { FreePriceDialog, lineName, PresentationChoice, QuantityDialog, QuickProductDialog } from "./SellDialogs.tsx";
+import { useStockText } from "./StockDialogs.tsx";
 
-type Dialog = { kind: "free" } | { kind: "product" } | { kind: "quantity"; line: OpenLine } | { kind: "pay" } | { kind: "shift" };
+type Dialog = { kind: "free" } | { kind: "product"; code?: string } | { kind: "choose"; product: Product } | { kind: "quantity"; line: OpenLine } | { kind: "pay" } | { kind: "shift" };
 
 export function Sell() {
   const { store, business, shift, t, notify, ask } = useApp();
@@ -36,7 +39,36 @@ export function Sell() {
 
   const colors = useMemo(() => new Map(catalog?.categories.map((c) => [c.id, c.color])), [catalog]);
   const taxes = useMemo(() => new Map(catalog?.taxes.map((tax) => [tax.id, tax])), [catalog]);
-  const add = useCallback((product: Product) => addProduct(product, taxes.get(product.taxId ?? "")), [addProduct, taxes]);
+  /** Undefined asks for the presentation, when there is something to choose. */
+  const add = useCallback((product: Product, presentation?: Presentation | null) => {
+    if (presentation === undefined && product.presentationCount > 0) {
+      setDialog({ kind: "choose", product });
+      return true;
+    }
+    const lines = addProduct(product, taxes.get(product.taxId ?? ""), presentation ?? null);
+    if (lines && product.stock !== null && takenBy(lines, product.id) > product.stock) notify("stock_short_added");
+    return lines !== null;
+  }, [addProduct, taxes, notify]);
+  const pickTile = useCallback((product: Product) => void add(product), [add]);
+  async function scanned(code: string) {
+    const found = await store.findByCode(code);
+    if (!found) {
+      setDialog({ kind: "product", code });
+      return null;
+    }
+    const { product, presentation } = found;
+    // A code is already a choice: the one of the product means the product itself.
+    return add(product, presentation) ? t("scan_added", { name: presentation ? `${product.name} · ${presentation.name}` : product.name }) : null;
+  }
+
+  // What there is of each product of this sale, read again after every sale.
+  const wanted = [...new Set(active?.lines.flatMap((line) => line.productId ?? []))].sort().join(" ");
+  const [levels, setLevels] = useState<Map<string, number>>(new Map());
+  useEffect(() => {
+    let current = true;
+    store.stock.levels(wanted ? wanted.split(" ") : []).then((found) => { if (current) setLevels(found); }, console.error);
+    return () => { current = false; };
+  }, [store, wanted, list]);
 
   /** Enter adds the product with that exact code, or the only one found. */
   async function onEnter(event: KeyboardEvent<HTMLInputElement>) {
@@ -44,9 +76,13 @@ export function Sell() {
     const typed = event.currentTarget.value.trim();
     if (!typed) return;
     await run(async () => {
-      const product = await store.findToSell(typed);
-      if (!product) return;
-      if (add(product)) search("");
+      const found = await store.findToSell(typed);
+      if (!found) {
+        if (looksLikeBarcode(typed)) setDialog({ kind: "product", code: typed });
+        return;
+      }
+      const byCode = found.presentation !== null || found.product.code === typed;
+      if (add(found.product, byCode ? found.presentation : undefined)) search("");
     });
   }
   async function discard() {
@@ -69,7 +105,7 @@ export function Sell() {
   const { total } = saleAmounts(active.lines, business.pricesIncludeTax);
   const money = (amount: number) => formatMoney(amount, business.baseCurrency, business.numberFormat, business.secondCurrency);
   const second = dueInSecond(total, business);
-  const units = active.lines.reduce((sum, line) => sum + line.quantity, 0) / QUANTITY_SCALE;
+  const units = active.lines.reduce((sum, line) => sum + (sellsParts(line.unit) && !line.presentationId ? 1 : line.quantity / QUANTITY_SCALE), 0);
 
   return (
     <div className="sell">
@@ -87,6 +123,7 @@ export function Sell() {
         <div className="sell-tools">
           <input className="input" type="search" enterKeyHint="done" placeholder={t("product_search")} aria-label={t("product_search")} value={text} autoComplete="off"
             onChange={(event) => search(event.target.value)} onKeyDown={(event) => void onEnter(event)} />
+          <ScanButton onCode={scanned} />
           <button type="button" className="button" onClick={() => setDialog({ kind: "free" })}>{t("free_price")}</button>
           <button type="button" className="button" onClick={() => setDialog({ kind: "product" })}>{t("product_new")}</button>
         </div>
@@ -94,7 +131,7 @@ export function Sell() {
         <div className="tiles-box" ref={scroller}>
           <div className="tiles">
             {list.items.map((product) => (
-              <Tile key={product.id} product={product} color={colors.get(product.categoryId ?? "")} onAdd={add} business={business} />
+              <Tile key={product.id} product={product} color={colors.get(product.categoryId ?? "")} onAdd={pickTile} business={business} />
             ))}
           </div>
           {!list.items.length && (list.any
@@ -118,7 +155,7 @@ export function Sell() {
             <button type="button" className="button icon-only ticket-close" aria-label={t("close")} onClick={() => setTicketOpen(false)}><Icon name="close" /></button>
           </div>
         </div>
-        <Lines lines={active.lines} saleId={active.id} business={business} t={t} onQuantity={setQuantity} onType={(line) => setDialog({ kind: "quantity", line })} />
+        <Lines lines={active.lines} levels={levels} saleId={active.id} business={business} t={t} onQuantity={setQuantity} onType={(line) => setDialog({ kind: "quantity", line })} />
         <div className="ticket-total" aria-live="polite">
           <span>{t("total")}</span>
           <b>{money(total)}</b>
@@ -133,8 +170,11 @@ export function Sell() {
           onAdd={(name, price, tax) => { if (addFree(name, price, tax)) setDialog(null); }} />
       )}
       {dialog?.kind === "product" && (
-        <QuickProductDialog name={list.items.length ? "" : text.trim()} categoryId={categoryId} onClose={() => setDialog(null)}
+        <QuickProductDialog name={list.items.length || dialog.code ? "" : text.trim()} code={dialog.code} categoryId={categoryId} onClose={() => setDialog(null)}
           onSaved={(product) => { add(product); setDialog(null); if (text) search(""); else void load(); }} />
+      )}
+      {dialog?.kind === "choose" && (
+        <PresentationChoice product={dialog.product} onClose={() => setDialog(null)} onPick={(presentation) => { if (add(dialog.product, presentation)) setDialog(null); }} />
       )}
       {dialog?.kind === "quantity" && (
         <QuantityDialog line={dialog.line} onClose={() => setDialog(null)}
@@ -143,7 +183,7 @@ export function Sell() {
       {dialog?.kind === "shift" && <OpenShiftDialog intro={t("shift_open_first")} onClose={() => setDialog(null)} onOpened={() => setDialog({ kind: "pay" })} />}
       {dialog?.kind === "pay" && (
         <Pay sale={active} total={total} onClose={() => setDialog(null)} onChanged={() => { setDialog(null); void loadSales(); void load(); }}
-          onNext={(id) => { drop(id); start(); setDialog(null); setTicketOpen(false); if (text) search(""); }} />
+          onNext={(id) => { drop(id); start(); setDialog(null); setTicketOpen(false); if (text) search(""); else void load(); }} />
       )}
     </div>
   );
@@ -153,21 +193,24 @@ export function Sell() {
 const Tile = memo(function Tile({ product, color, onAdd, business }: {
   product: Product; color: CategoryColor | undefined; onAdd(product: Product): void; business: Business;
 }) {
+  const stockText = useStockText();
   return (
     <button type="button" className="tile" onClick={() => onAdd(product)}>
       <ProductPhoto size="tile" product={product} color={color} name={product.name} />
       <span className="tile-text">
         <span>{product.name}</span>
+        {product.stock !== null && <small className={product.stock > 0 ? "tile-stock" : "tile-stock loss"}>{stockText(product.stock, product.unit)}</small>}
         <b>{formatMoney(product.price, business.baseCurrency, business.numberFormat, business.secondCurrency)}</b>
       </span>
     </button>
   );
 });
 
-function Lines({ lines, saleId, business, t, onQuantity, onType }: {
-  lines: OpenLine[]; saleId: string; business: Business; t: Translate;
+function Lines({ lines, levels, saleId, business, t, onQuantity, onType }: {
+  lines: OpenLine[]; levels: Map<string, number>; saleId: string; business: Business; t: Translate;
   onQuantity(id: string, quantity: number): void; onType(line: OpenLine): void;
 }) {
+  const quantity = useQuantity();
   const box = useRef<HTMLDivElement>(null);
   const before = useRef({ saleId, count: lines.length });
   useEffect(() => {
@@ -180,17 +223,18 @@ function Lines({ lines, saleId, business, t, onQuantity, onType }: {
   return (
     <div className="ticket-lines" ref={box}>
       {!lines.length && <p className="empty muted">{t("sale_empty")}</p>}
-      {lines.map((line) => (
+      {lines.map((line) => ({ line, name: lineName(line), left: levels.get(line.productId ?? "") })).map(({ line, name, left }) => (
         <div className="ticket-line" key={line.id}>
-          <span className="ticket-name">{line.name}</span>
+          <span className="ticket-name">{name}</span>
           <b>{money(lineAmounts(line, business.pricesIncludeTax).total)}</b>
-          <span className="muted">{money(line.price)}{line.taxRate > 0 && !business.pricesIncludeTax && ` + ${line.taxName}`}</span>
+          <span className="muted">{money(line.price)}{line.taxRate > 0 && !business.pricesIncludeTax && ` + ${line.taxName}`}
+            {left !== undefined && takenBy(lines, line.productId!) > left && <><br /><span className="loss">{t("stock_short_line", { amount: quantity.show(left, line.unit) })}</span></>}</span>
           <span className="quantity">
-            <button type="button" aria-label={t(line.quantity > QUANTITY_SCALE ? "quantity_less" : "quantity_remove", { name: line.name })} onClick={() => onQuantity(line.id, line.quantity - QUANTITY_SCALE)}><Icon name="minus" /></button>
-            <button type="button" className="quantity-number" aria-label={t("quantity_change", { name: line.name, units: line.quantity / QUANTITY_SCALE })} onClick={() => onType(line)}>
+            <button type="button" aria-label={t(line.quantity > QUANTITY_SCALE ? "quantity_less" : "quantity_remove", { name })} onClick={() => onQuantity(line.id, line.quantity - QUANTITY_SCALE)}><Icon name="minus" /></button>
+            <button type="button" className="quantity-number" aria-label={t("quantity_change", { name, units: line.quantity / QUANTITY_SCALE })} onClick={() => onType(line)}>
               {formatScaled(line.quantity, 3, business.numberFormat, { minDecimals: 0 })}
             </button>
-            <button type="button" aria-label={t("quantity_more", { name: line.name })} onClick={() => onQuantity(line.id, line.quantity + QUANTITY_SCALE)}><Icon name="plus" /></button>
+            <button type="button" aria-label={t("quantity_more", { name })} onClick={() => onQuantity(line.id, line.quantity + QUANTITY_SCALE)}><Icon name="plus" /></button>
           </span>
         </div>
       ))}

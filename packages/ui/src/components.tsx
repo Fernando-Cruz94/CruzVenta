@@ -10,6 +10,8 @@ const ICONS = {
   minus: "M5 12h14",
   sell: "M4 5h2l2 11h10l2-8H7M10 20h.01M17 20h.01",
   cash: "M4 10h16v10H4zM7 10V5h10v5M10 15h4",
+  stock: "M4 13h7v7H4zM13 13h7v7h-7zM8.5 4h7v7h-7z",
+  scan: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8v8M12 8v8M16 8v8",
   sales: "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
 };
 

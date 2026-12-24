@@ -101,6 +101,49 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
       `CREATE TRIGGER ${table}_no_${action.toLowerCase()} BEFORE ${action} ON ${table}
         BEGIN SELECT RAISE(ABORT, 'Cash records cannot change'); END`)),
   ],
+  [
+    `ALTER TABLE products ADD COLUMN unit TEXT NOT NULL DEFAULT 'unit'`,
+    `ALTER TABLE products ADD COLUMN tracked INTEGER NOT NULL DEFAULT 0 CHECK (tracked IN (0, 1))`,
+    `ALTER TABLE products ADD COLUMN min_stock INTEGER CHECK (min_stock >= 0)`,
+    // Other ways to sell the same product. "units" is how much of it each one holds.
+    `CREATE TABLE product_presentations (
+      id TEXT PRIMARY KEY, product_id TEXT NOT NULL REFERENCES products (id), position INTEGER NOT NULL, name TEXT NOT NULL,
+      units INTEGER NOT NULL CHECK (units > 0), price INTEGER NOT NULL CHECK (price >= 0), code TEXT, ${audit})`,
+    `CREATE INDEX product_presentations_product ON product_presentations (product_id, position) WHERE deleted_at IS NULL`,
+    `CREATE UNIQUE INDEX product_presentations_code ON product_presentations (code) WHERE code IS NOT NULL AND deleted_at IS NULL`,
+    `ALTER TABLE open_sale_lines ADD COLUMN presentation_id TEXT REFERENCES product_presentations (id)`,
+    `ALTER TABLE sale_lines ADD COLUMN presentation_id TEXT REFERENCES product_presentations (id)`,
+    `ALTER TABLE sale_lines ADD COLUMN presentation_name TEXT`,
+    // How much of the product was sold, whatever the presentation. Empty in older sales.
+    `ALTER TABLE sale_lines ADD COLUMN stock_quantity INTEGER`,
+    // While finished_at is empty the count can be paused and changed.
+    `CREATE TABLE stock_counts (
+      id TEXT PRIMARY KEY, category_id TEXT REFERENCES categories (id), include_new INTEGER NOT NULL CHECK (include_new IN (0, 1)),
+      finished_at TEXT, ${stamps})`,
+    `CREATE UNIQUE INDEX stock_counts_one_open ON stock_counts (device_id) WHERE finished_at IS NULL`,
+    // "expected" is the stock at the moment of counting, so sales made later do not look like differences.
+    `CREATE TABLE stock_count_items (
+      count_id TEXT NOT NULL REFERENCES stock_counts (id), product_id TEXT NOT NULL REFERENCES products (id),
+      counted INTEGER NOT NULL CHECK (counted >= 0), expected INTEGER NOT NULL, ${stamps}, PRIMARY KEY (count_id, product_id))`,
+    // The stock of a product is the sum of these rows. Nothing here is ever changed or removed.
+    `CREATE TABLE stock_movements (
+      id TEXT PRIMARY KEY, product_id TEXT NOT NULL REFERENCES products (id), kind TEXT NOT NULL, reason TEXT, note TEXT NOT NULL,
+      quantity INTEGER NOT NULL CHECK (quantity <> 0 OR kind = 'initial'), cost INTEGER, currency TEXT NOT NULL,
+      sale_line_id TEXT UNIQUE REFERENCES sale_lines (id), count_id TEXT REFERENCES stock_counts (id), ${stamps},
+      UNIQUE (count_id, product_id), CHECK ((kind = 'sale') = (sale_line_id IS NOT NULL)), CHECK ((kind = 'count') = (count_id IS NOT NULL)))`,
+    `CREATE INDEX stock_movements_product ON stock_movements (product_id, created_at, quantity)`,
+    `CREATE INDEX stock_movements_newest ON stock_movements (created_at) WHERE kind <> 'sale'`,
+    ...["UPDATE", "DELETE"].map((action) => `CREATE TRIGGER stock_movements_no_${action.toLowerCase()} BEFORE ${action} ON stock_movements
+      BEGIN SELECT RAISE(ABORT, 'Stock movements cannot change'); END`),
+    `CREATE TRIGGER stock_movements_open_count BEFORE INSERT ON stock_movements
+      WHEN EXISTS (SELECT 1 FROM stock_counts WHERE id = NEW.count_id AND finished_at IS NOT NULL)
+      BEGIN SELECT RAISE(ABORT, 'This count is already finished'); END`,
+    ...["UPDATE", "DELETE"].map((action) => `CREATE TRIGGER stock_counts_finished_${action.toLowerCase()} BEFORE ${action} ON stock_counts
+      WHEN OLD.finished_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'This count is already finished'); END`),
+    ...["INSERT", "UPDATE", "DELETE"].map((action) => `CREATE TRIGGER stock_count_items_${action.toLowerCase()} BEFORE ${action} ON stock_count_items
+      WHEN EXISTS (SELECT 1 FROM stock_counts WHERE id = ${action === "INSERT" ? "NEW" : "OLD"}.count_id AND finished_at IS NOT NULL)
+      BEGIN SELECT RAISE(ABORT, 'This count is already finished'); END`),
+  ],
 ];
 
 export class SchemaError extends Error {

@@ -8,6 +8,7 @@ import type { Platform } from "./platform.ts";
 import { BusinessForm } from "./screens/BusinessForm.tsx";
 import { Restore } from "./screens/Backup.tsx";
 import { Cash } from "./screens/Cash.tsx";
+import { Inventory } from "./screens/Inventory.tsx";
 import { Products } from "./screens/Products.tsx";
 import { Sales } from "./screens/Sales.tsx";
 import { Sell } from "./screens/Sell.tsx";
@@ -58,10 +59,10 @@ export function App({ platform }: { platform: Platform }) {
 const showAbove = (element: HTMLElement | null) => element?.showPopover();
 
 const SCREENS: Array<{ id: Screen; label: MessageKey }> = [
-  { id: "sell", label: "nav_sell" }, { id: "products", label: "nav_products" }, { id: "cash", label: "nav_cash" },
+  { id: "sell", label: "nav_sell" }, { id: "products", label: "nav_products" }, { id: "stock", label: "nav_stock" }, { id: "cash", label: "nav_cash" },
   { id: "sales", label: "nav_sales" }, { id: "settings", label: "nav_settings" },
 ];
-const VIEWS: Record<Screen, () => ReactNode> = { sell: Sell, products: Products, cash: Cash, sales: Sales, settings: Settings };
+const VIEWS: Record<Screen, () => ReactNode> = { sell: Sell, products: Products, stock: Inventory, cash: Cash, sales: Sales, settings: Settings };
 
 function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
   const { store } = loaded;

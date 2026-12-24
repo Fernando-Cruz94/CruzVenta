@@ -44,6 +44,24 @@ export async function tap(target) {
   const scale = await page.evaluate(() => window.devicePixelRatio);
   shell(`input tap ${Math.round((box.x + box.width / 2) * scale)} ${Math.round((box.y + box.height / 2) * scale)}`);
 }
+/** Taps something of Android itself, outside the app. */
+export async function tapSystem(pattern) {
+  let screen = "";
+  for (let n = 0; n < 15; n++) {
+    try {
+      shell("uiautomator dump /sdcard/ui.xml");
+      screen = shell("cat /sdcard/ui.xml");
+    } catch { screen = ""; }
+    for (const [node] of screen.matchAll(/<node [^>]*>/g)) {
+      if (!pattern.test(node) || !/enabled="true"/.test(node)) continue;
+      const [, x1, y1, x2, y2] = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).map(Number);
+      shell(`input tap ${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`);
+      return;
+    }
+    await wait(400);
+  }
+  assert.fail(`Not on screen: ${pattern}`);
+}
 export const back = async () => { shell("input keyevent 4"); await wait(400); };
 
 export const apk = resolve("apps/android/android/app/build/outputs/apk/debug/app-debug.apk");

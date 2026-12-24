@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isSaleValid, saleAmounts, MAX_QUANTITY, QUANTITY_SCALE, type Product, type Tax } from "@cruzventa/core";
+import { isSaleValid, saleAmounts, MAX_QUANTITY, QUANTITY_SCALE, stockQuantity, type Presentation, type Product, type Tax } from "@cruzventa/core";
 import type { OpenLine, OpenSale } from "@cruzventa/db";
 import { useApp } from "../context.tsx";
 
@@ -8,6 +8,10 @@ const newSale = (others: OpenSale[]): OpenSale => {
   while (others.some((sale) => sale.slot === slot)) slot++;
   return { id: crypto.randomUUID(), slot, lines: [] };
 };
+
+/** How much of a product a sale takes out, in all its presentations. */
+export const takenBy = (lines: readonly OpenLine[], productId: string): number =>
+  lines.reduce((sum, line) => (line.productId === productId ? sum + (stockQuantity(line.quantity, line.units) ?? 0) : sum), 0);
 
 /** The open sales. Each change shows at once and is written to disk right after. */
 export function useOpenSales() {
@@ -39,35 +43,37 @@ export function useOpenSales() {
 
   const active = state?.sales.find((sale) => sale.id === state.activeId) ?? null;
 
-  const change = useCallback((edit: (lines: OpenLine[]) => OpenLine[]): boolean => {
+  const change = useCallback((edit: (lines: OpenLine[]) => OpenLine[]): OpenLine[] | null => {
     const now = latest.current;
     const sale = now?.sales.find((s) => s.id === now.activeId);
-    if (!now || !sale) return false;
+    if (!now || !sale) return null;
     const next = { ...sale, lines: edit(sale.lines) };
     const included = business.pricesIncludeTax;
     // Taking things out is always allowed, even from a sale that is too big.
     const grows = saleAmounts(next.lines, included).total > saleAmounts(sale.lines, included).total;
     if (grows && !isSaleValid(next.lines, included)) {
       notify("sale_too_big", true);
-      return false;
+      return null;
     }
     put(now.sales.map((s) => (s.id === next.id ? next : s)), next.id);
     store.sales.saveOpen(next).catch((error: unknown) => { console.error(error); notify("error_save_open", true); });
-    return true;
+    return next.lines;
   }, [store, business.pricesIncludeTax, put, notify]);
 
-  const addProduct = useCallback((product: Product, tax: Tax | undefined) => change((lines) => {
-    if (lines.some((line) => line.productId === product.id)) {
-      return lines.map((line) => (line.productId === product.id ? { ...line, quantity: Math.min(MAX_QUANTITY, line.quantity + QUANTITY_SCALE) } : line));
+  const addProduct = useCallback((product: Product, tax: Tax | undefined, presentation: Presentation | null) => change((lines) => {
+    const isSame = (line: OpenLine) => line.productId === product.id && line.presentationId === (presentation?.id ?? null);
+    if (lines.some(isSame)) {
+      return lines.map((line) => (isSame(line) ? { ...line, quantity: Math.min(MAX_QUANTITY, line.quantity + QUANTITY_SCALE) } : line));
     }
     return [...lines, {
-      id: crypto.randomUUID(), productId: product.id, name: product.name, price: product.price, cost: product.cost || null,
+      id: crypto.randomUUID(), productId: product.id, name: product.name, price: presentation?.price ?? product.price, cost: product.cost || null,
+      presentationId: presentation?.id ?? null, presentationName: presentation?.name ?? null, units: presentation?.units ?? QUANTITY_SCALE, unit: product.unit,
       taxId: tax?.id ?? null, taxName: tax?.name ?? null, taxRate: tax?.rate ?? 0, quantity: QUANTITY_SCALE,
     }];
   }), [change]);
 
   const addFree = useCallback((name: string, price: number, tax: Tax | undefined) => change((lines) => [...lines, {
-    id: crypto.randomUUID(), productId: null, name, price, cost: null,
+    id: crypto.randomUUID(), productId: null, name, price, cost: null, presentationId: null, presentationName: null, units: QUANTITY_SCALE, unit: "unit",
     taxId: tax?.id ?? null, taxName: tax?.name ?? null, taxRate: tax?.rate ?? 0, quantity: QUANTITY_SCALE,
   }]), [change]);
 

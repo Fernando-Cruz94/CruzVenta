@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Store } from "@cruzventa/db";
 import { NodeSqliteDriver } from "@cruzventa/db/node";
 import { NodeBackups } from "@cruzventa/db/node-backups";
-import { adb, apk, back, button, check, field, folder, install, open, page, pkg, problems, shell, shot, tap, wait } from "./android-app.mjs";
+import { adb, apk, back, button, check, field, folder, install, open, page, pkg, problems, shell, shot, tap, tapSystem, wait } from "./android-app.mjs";
 
 const text = (value) => page.getByText(value).first().waitFor();
 const worker = new URL("../packages/db/src/backup-worker.ts", import.meta.url);
@@ -13,24 +13,6 @@ const databases = () => shell(`run-as ${pkg} ls databases`);
 async function until(condition, what) {
   for (let n = 0; n < 60; n++) { if (await condition()) return; await wait(250); }
   assert.fail(`It never happened: ${what}`);
-}
-/** Taps something of Android itself, outside the app. */
-async function tapSystem(pattern) {
-  let screen = "";
-  for (let n = 0; n < 15; n++) {
-    try {
-      shell("uiautomator dump /sdcard/ui.xml");
-      screen = shell("cat /sdcard/ui.xml");
-    } catch { screen = ""; }
-    for (const [node] of screen.matchAll(/<node [^>]*>/g)) {
-      if (!pattern.test(node) || !/enabled="true"/.test(node)) continue;
-      const [, x1, y1, x2, y2] = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).map(Number);
-      shell(`input tap ${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`);
-      return;
-    }
-    await wait(400);
-  }
-  assert.fail(`Not on screen: ${pattern}`);
 }
 const everything = async (driver) => {
   const tables = await driver.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'android_metadata' ORDER BY name");

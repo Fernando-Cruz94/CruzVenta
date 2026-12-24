@@ -1,17 +1,21 @@
 import {
-  checkBusiness, checkCategory, checkProduct, checkTax, cleanText, getCurrency, MAX_MINOR, searchText,
+  checkBusiness, checkCategory, checkProduct, checkTax, cleanText, codeVariants, getCurrency, MAX_MINOR, searchText,
   type Business, type BusinessInput, type Category, type CategoryColor, type CategoryInput,
-  type NumberFormat, type Product, type ProductInput, type Tax, type TaxInput,
+  type NumberFormat, type Presentation, type PresentationInput, type Product, type ProductInput, type Tax, type TaxInput,
 } from "@cruzventa/core";
 import { Cash } from "./cash.ts";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
 import { Sales } from "./sales.ts";
+import { forgetCounted, moveStock, startTracking, stockOf } from "./rows.ts";
 import { migrate } from "./schema.ts";
+import { Stock } from "./stock.ts";
 
 export interface ProductQuery {
   text?: string;
   categoryId?: string | null;
+  /** Only what is running out: at its minimum or with nothing left. */
+  low?: boolean;
   limit: number;
   offset?: number;
 }
@@ -19,14 +23,26 @@ export interface ProductQuery {
 /** A new photo, `null` to remove it, or `undefined` to leave it as it is. */
 export type PhotoChange = string | null | undefined;
 
+/** What a code belongs to: a product, or one of its presentations. */
+export interface Found {
+  product: Product;
+  presentation: Presentation | null;
+}
+
 const PRODUCT_COLUMNS = `p.id, p.name, p.code, p.category_id AS categoryId, p.tax_id AS taxId, p.cost, p.price,
+  p.unit, p.min_stock AS minStock, CASE p.tracked WHEN 1 THEN ${stockOf("p.id")} END AS stock,
+  (SELECT COUNT(*) FROM product_presentations v WHERE v.product_id = p.id AND v.deleted_at IS NULL) AS presentationCount,
   f.version AS photoVersion FROM products p LEFT JOIN product_photos f ON f.product_id = p.id`;
+
+const PRESENTATION_COLUMNS = `id, name, units, price, code FROM product_presentations`;
+const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
 
 const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&");
 
 export class Store {
   readonly sales: Sales;
   readonly cash: Cash;
+  readonly stock: Stock;
   private readonly driver: SqlDriver;
   private readonly deviceId: string;
 
@@ -35,6 +51,7 @@ export class Store {
     this.deviceId = deviceId;
     this.sales = new Sales(driver, deviceId, () => this.getBusiness());
     this.cash = new Cash(driver, deviceId);
+    this.stock = new Stock(driver, deviceId, (text) => this.textFilter(text));
   }
 
   static async open(driver: SqlDriver): Promise<Store> {
@@ -120,13 +137,16 @@ export class Store {
     const factor = 10 ** Math.abs(shift);
     if (shift > 0) {
       const tooBig = await this.driver.all(
-        `SELECT 1 FROM products WHERE MAX(cost, price) > ? UNION ALL SELECT 1 FROM open_sale_lines WHERE price > ? LIMIT 1`,
-        [Math.floor(MAX_MINOR / factor), Math.floor(MAX_MINOR / factor)]);
+        `SELECT 1 FROM products WHERE MAX(cost, price) > ? UNION ALL SELECT 1 FROM open_sale_lines WHERE price > ?
+          UNION ALL SELECT 1 FROM product_presentations WHERE price > ? LIMIT 1`, Array(3).fill(Math.floor(MAX_MINOR / factor)));
       if (tooBig.length) throw new StoreError("currency_prices_too_big");
     }
     const scaled = (column: string) => (shift > 0 ? `${column} * ${factor}` : `(${column} + ${factor / 2}) / ${factor}`);
     return [{
       sql: `UPDATE products SET cost = ${scaled("cost")}, price = ${scaled("price")}, updated_at = ?, device_id = ?`,
+      params: [this.now(), this.deviceId],
+    }, {
+      sql: `UPDATE product_presentations SET price = ${scaled("price")}, updated_at = ?, device_id = ?`,
       params: [this.now(), this.deviceId],
     }, {
       sql: `UPDATE open_sale_lines SET price = MAX(1, ${scaled("price")}), updated_at = ?, device_id = ? WHERE price IS NOT NULL`,
@@ -197,12 +217,31 @@ export class Store {
     return rows[0] ?? null;
   }
 
-  /** The product with that exact code or, failing that, the only one that matches. */
-  async findToSell(text: string): Promise<Product | null> {
-    const exact = await this.driver.all<Product>(`SELECT ${PRODUCT_COLUMNS} WHERE p.code = ? AND p.deleted_at IS NULL`, [cleanText(text)]);
-    if (exact[0]) return exact[0];
+  presentations(productId: string): Promise<Presentation[]> {
+    return this.driver.all<Presentation>(`SELECT ${PRESENTATION_COLUMNS} WHERE product_id = ? AND deleted_at IS NULL ORDER BY position, id`, [productId]);
+  }
+
+  /** What has exactly that code. */
+  async findByCode(text: string): Promise<Found | null> {
+    const codes = codeVariants(text);
+    const [products, presentations] = await Promise.all([
+      this.driver.all<Product>(`SELECT ${PRODUCT_COLUMNS} WHERE p.code IN (${marks(codes)}) AND p.deleted_at IS NULL`, codes),
+      this.driver.all<Presentation & { productId: string }>(
+        `SELECT product_id AS productId, ${PRESENTATION_COLUMNS} WHERE code IN (${marks(codes)}) AND deleted_at IS NULL`, codes),
+    ]);
+    if (products[0]) return { product: products[0], presentation: null };
+    if (!presentations[0]) return null;
+    const { productId, ...presentation } = presentations[0];
+    const product = await this.getProduct(productId);
+    return product && { product, presentation };
+  }
+
+  /** What has that exact code or, failing that, the only product that matches. */
+  async findToSell(text: string): Promise<Found | null> {
+    const exact = await this.findByCode(text);
+    if (exact) return exact;
     const found = await this.listProducts({ text, limit: 2 });
-    return found.length === 1 ? found[0]! : null;
+    return found.length === 1 ? { product: found[0]!, presentation: null } : null;
   }
 
   async getPhoto(productId: string): Promise<string | null> {
@@ -210,29 +249,35 @@ export class Store {
     return rows[0]?.data ?? null;
   }
 
-  /** Saves the product and its photo together. */
+  /** Saves the product with its photo, its presentations and its first stock: everything or nothing. */
   async saveProduct(input: ProductInput, id?: string, photo?: PhotoChange): Promise<Product> {
     if (Object.keys(checkProduct(input)).length) throw new StoreError("invalid");
     const code = cleanText(input.code ?? "") || null;
-    if (code) {
-      const taken = await this.driver.all(
-        `SELECT 1 FROM products WHERE code = ? AND deleted_at IS NULL AND id <> ? LIMIT 1`, [code, id ?? ""],
-      );
-      if (taken.length) throw new StoreError("code_taken");
-    }
+    const presentations = input.presentations?.map((item) => ({ ...item, name: cleanText(item.name), code: cleanText(item.code ?? "") || null }));
+    await this.checkCodes([code, ...(presentations ?? []).map((item) => item.code)], id, presentations === undefined);
     if (id && !(await this.getProduct(id))) throw new StoreError("not_found");
     const productId = id ?? crypto.randomUUID();
+    const now = this.now();
     const statements = [
       this.upsert("products", productId, !id, {
         name: cleanText(input.name), name_search: searchText(input.name), code,
         category_id: input.categoryId, tax_id: input.taxId, cost: input.cost, price: input.price,
+        ...(input.unit !== undefined && { unit: input.unit }), ...(input.minStock !== undefined && { min_stock: input.minStock }),
       }),
+      ...(presentations ? this.replacePresentations(productId, presentations, now) : []),
     ];
+    if (input.tracked) {
+      statements.push(
+        moveStock({ productId, kind: "initial", quantity: { sql: `? - ${stockOf("p.id")}`, params: [input.startStock ?? 0] } }, crypto.randomUUID(), now, this.deviceId),
+        forgetCounted(productId, true),
+        startTracking(productId, now, this.deviceId));
+    } else if (input.tracked === false) {
+      statements.push({ sql: `UPDATE products SET tracked = 0 WHERE id = ?`, params: [productId] });
+    }
     if (photo !== undefined) {
       statements.push({ sql: `DELETE FROM product_photos WHERE product_id = ?`, params: [productId] });
     }
     if (photo) {
-      const now = this.now();
       statements.push({
         sql: `INSERT INTO product_photos (product_id, data, version, created_at, updated_at, device_id) VALUES (?, ?, ?, ?, ?, ?)`,
         params: [productId, photo, crypto.randomUUID(), now, now, this.deviceId],
@@ -242,24 +287,74 @@ export class Store {
     return (await this.getProduct(productId))!;
   }
 
+  /** A code belongs to one thing only, counting every product and presentation. */
+  private async checkCodes(all: Array<string | null>, productId: string | undefined, keepsPresentations: boolean): Promise<void> {
+    const codes = all.filter((code) => code !== null);
+    const seen = new Set<string>();
+    for (const code of codes) {
+      if (codeVariants(code).some((variant) => seen.has(variant))) throw new StoreError("code_taken", code);
+      seen.add(code);
+    }
+    for (const code of codes) {
+      const variants = codeVariants(code);
+      const own = productId ?? "";
+      const taken = await this.driver.all(
+        `SELECT 1 FROM products WHERE code IN (${marks(variants)}) AND deleted_at IS NULL AND id <> ?
+          UNION ALL SELECT 1 FROM product_presentations v JOIN products p ON p.id = v.product_id
+            WHERE v.code IN (${marks(variants)}) AND v.deleted_at IS NULL AND p.deleted_at IS NULL AND v.product_id <> ? LIMIT 1`,
+        [...variants, own, ...variants, keepsPresentations ? "" : own]);
+      if (taken.length) throw new StoreError("code_taken", code);
+    }
+  }
+
+  private replacePresentations(productId: string, items: readonly PresentationInput[], now: string): Statement[] {
+    return [
+      // Codes are released first, so two presentations can swap them.
+      {
+        sql: `UPDATE product_presentations SET code = NULL, deleted_at = ?, updated_at = ?, device_id = ? WHERE product_id = ? AND deleted_at IS NULL`,
+        params: [now, now, this.deviceId, productId],
+      },
+      ...items.map((item, position) => ({
+        sql: `INSERT INTO product_presentations (id, product_id, position, name, units, price, code, created_at, updated_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (id) DO UPDATE SET position = excluded.position, name = excluded.name, units = excluded.units, price = excluded.price, code = excluded.code,
+            deleted_at = NULL, updated_at = excluded.updated_at, device_id = excluded.device_id WHERE product_id = excluded.product_id`,
+        params: [item.id, productId, position, item.name, item.units, item.price, item.code, now, now, this.deviceId],
+      })),
+    ];
+  }
+
   async deleteProduct(id: string): Promise<void> {
-    await this.driver.batch([this.softDelete("products", id)]);
+    const now = this.now();
+    await this.driver.batch([
+      this.softDelete("products", id),
+      // Its codes can be used again.
+      {
+        sql: `UPDATE product_presentations SET deleted_at = ?, updated_at = ?, device_id = ? WHERE product_id = ? AND deleted_at IS NULL`,
+        params: [now, now, this.deviceId, id],
+      },
+    ]);
   }
 
   // Helpers
 
-  private productFilter({ text, categoryId }: Omit<ProductQuery, "limit" | "offset">) {
-    const conditions = ["p.deleted_at IS NULL"];
-    const params: SqlValue[] = [];
-    if (categoryId) {
-      conditions.push("p.category_id = ?");
-      params.push(categoryId);
-    }
-    for (const word of searchText(text ?? "").split(" ").filter(Boolean)) {
-      conditions.push(`(p.name_search LIKE ? ESCAPE '\\' OR p.code LIKE ? ESCAPE '\\')`);
-      params.push(`%${escapeLike(word)}%`, `${escapeLike(word)}%`);
-    }
-    return { where: `WHERE ${conditions.join(" AND ")}`, params };
+  /** Every word must be in the name or start a code. Its SQL is ready to add to a condition. */
+  private textFilter(text: string): { sql: string; params: SqlValue[] } {
+    const words = searchText(text).split(" ").filter(Boolean);
+    return {
+      sql: words.map(() => ` AND (p.name_search LIKE ? ESCAPE '\\' OR p.code LIKE ? ESCAPE '\\' OR EXISTS (
+        SELECT 1 FROM product_presentations v WHERE v.product_id = p.id AND v.deleted_at IS NULL AND v.code LIKE ? ESCAPE '\\'))`).join(""),
+      params: words.flatMap((word) => [`%${escapeLike(word)}%`, `${escapeLike(word)}%`, `${escapeLike(word)}%`]),
+    };
+  }
+
+  private productFilter({ text = "", categoryId, low }: Omit<ProductQuery, "limit" | "offset">) {
+    const found = this.textFilter(text);
+    const stock = stockOf("p.id");
+    return {
+      where: `WHERE p.deleted_at IS NULL${categoryId ? " AND p.category_id = ?" : ""}${found.sql}${
+        low ? ` AND p.tracked = 1 AND ${stock} <= COALESCE(p.min_stock, 0)` : ""}`,
+      params: [...(categoryId ? [categoryId] : []), ...found.params],
+    };
   }
 
   private async saveRow(table: "taxes" | "categories", values: Record<string, SqlValue>, id?: string): Promise<string> {

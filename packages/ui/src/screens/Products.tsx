@@ -8,13 +8,15 @@ import { CategoriesDialog } from "./Categories.tsx";
 import { CategoryBar } from "./CategoryBar.tsx";
 import { ProductForm } from "./ProductForm.tsx";
 import { ProductPhoto } from "./ProductPhoto.tsx";
+import { ScanButton } from "./Scanner.tsx";
+import { useStockText } from "./StockDialogs.tsx";
 
 export function Products() {
   const { store, business, t, notify, confirmLeave } = useApp();
   const { text, categoryId, list, failed, load, scroller, end, search, pickCategory } = useProductList();
   const [categories, setCategories] = useState<Category[]>([]);
   const [taxes, setTaxes] = useState<Tax[]>([]);
-  const [open, setOpen] = useState<{ product: Product | null; key: string } | null>(null);
+  const [open, setOpen] = useState<{ product: Product | null; code?: string; key: string } | null>(null);
   const [managing, setManaging] = useState(false);
 
   const loadCategories = useCallback(
@@ -26,10 +28,16 @@ export function Products() {
 
   const openId = useRef<string | undefined>(undefined);
   openId.current = open?.product?.id;
-  const show = useCallback(async (product: Product | null) => {
+  const show = useCallback(async (product: Product | null, code?: string) => {
     if (product && openId.current === product.id) return;
-    if (await confirmLeave()) setOpen({ product, key: crypto.randomUUID() });
+    if (await confirmLeave()) setOpen({ product, code, key: crypto.randomUUID() });
   }, [confirmLeave]);
+  /** Opens what has that code, or starts a new product with it. */
+  async function scanned(code: string) {
+    const found = await store.findByCode(code);
+    void show(found?.product ?? null, found ? undefined : code);
+    return null;
+  }
   async function afterCategories() {
     const fresh = await store.listCategories();
     setCategories(fresh);
@@ -50,8 +58,11 @@ export function Products() {
           </div>
           <button type="button" className="button primary" onClick={() => void show(null)}><Icon name="plus" />{t("product_new")}</button>
         </div>
-        <input className="input" type="search" placeholder={t("product_search")} aria-label={t("product_search")} value={text} autoComplete="off"
-          onChange={(event) => search(event.target.value)} />
+        <div className="search-row">
+          <input className="input" type="search" placeholder={t("product_search")} aria-label={t("product_search")} value={text} autoComplete="off"
+            onChange={(event) => search(event.target.value)} />
+          <ScanButton onCode={scanned} />
+        </div>
         <CategoryBar categories={categories} value={categoryId} onPick={pickCategory}>
           <button type="button" className="category manage" onClick={() => setManaging(true)}>{t("categories_manage")}</button>
         </CategoryBar>
@@ -73,9 +84,9 @@ export function Products() {
       </section>
       <aside className={open ? "editor" : "editor idle"}>
         {open
-          ? <ProductForm key={open.key} product={open.product} categoryId={categoryId} categories={categories} taxes={taxes}
+          ? <ProductForm key={open.key} product={open.product} code={open.code} categoryId={categoryId} categories={categories} taxes={taxes}
               onSaved={() => { setOpen(null); void load(); }} onRemoved={() => { setOpen(null); void load(); }}
-              onClose={() => setOpen(null)} onCategory={loadCategories} />
+              onClose={() => setOpen(null)} onCategory={loadCategories} onStock={() => void load()} />
           : <div className="empty muted"><Icon name="products" /><p>{t("product_pick")}</p></div>}
       </aside>
       {managing && <CategoriesDialog categories={categories} onClose={() => setManaging(false)} onChange={afterCategories} />}
@@ -89,11 +100,12 @@ const ProductRow = memo(function ProductRow({ product, category, taxRate, select
   onOpen(product: Product): Promise<void>; business: Business; t: Translate;
 }) {
   const money = (amount: number) => formatMoney(amount, business.baseCurrency, business.numberFormat, business.secondCurrency);
+  const stockText = useStockText();
   const profit = product.cost ? unitProfit(product.price, product.cost, taxRate, business.pricesIncludeTax).amount : null;
   return (
     <button type="button" className="product-row" aria-current={selected || undefined} onClick={() => void onOpen(product)}>
       <ProductPhoto size="small" product={product} color={category?.color} name={product.name} />
-      <span><strong>{product.name}</strong><small>{[category?.name ?? t("category_none"), product.code].filter(Boolean).join(" · ")}</small></span>
+      <span><strong>{product.name}</strong><small>{[category?.name ?? t("category_none"), product.code, product.stock !== null && stockText(product.stock, product.unit)].filter(Boolean).join(" · ")}</small></span>
       <span className="numbers">
         <b>{money(product.price)}</b>
         {profit !== null && (

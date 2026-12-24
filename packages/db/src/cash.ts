@@ -4,7 +4,7 @@ import {
 } from "@cruzventa/core";
 import type { SqlDriver, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
-import { insertRow, OPEN_SHIFT } from "./rows.ts";
+import { insertRow, OPEN_SHIFT, saveOnce } from "./rows.ts";
 
 export interface Shift {
   id: string;
@@ -194,14 +194,7 @@ export class Cash {
     return shift;
   }
 
-  /** Saves only if it was not saved already, even when the first answer was lost. */
-  private async once(find: string, id: string, build: () => Promise<Statement[]>): Promise<void> {
-    if ((await this.driver.all(find, [id])).length) return;
-    const statements = await build();
-    try {
-      await this.driver.batch(statements);
-    } catch (error) {
-      if (!(await this.driver.all(find, [id])).length) throw error;
-    }
+  private once(find: string, id: string, build: () => Promise<Statement[]>): Promise<void> {
+    return saveOnce(this.driver, find, id, build);
   }
 }

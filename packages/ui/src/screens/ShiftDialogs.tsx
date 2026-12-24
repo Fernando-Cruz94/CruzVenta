@@ -28,7 +28,7 @@ export function useMoney() {
 }
 
 /** One id per open dialog: trying again after a failure never saves twice. */
-const useSaveId = () => useRef(crypto.randomUUID()).current;
+export const useSaveId = () => useRef(crypto.randomUUID()).current;
 
 export function OpenShiftDialog({ intro, onClose, onOpened }: { intro?: string; onClose(): void; onOpened(): void }) {
   const { store, setShift, t, notify } = useApp();

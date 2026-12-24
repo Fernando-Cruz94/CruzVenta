@@ -1,6 +1,7 @@
 import type { Minor, NumberFormat } from "./money.ts";
 import { findCurrency } from "./currencies.ts";
 import { MAX_MINOR, RATE_SCALE, TAX_SCALE } from "./money.ts";
+import { checkPresentation, isStockAmount, UNITS, type PresentationInput, type Unit } from "./stock.ts";
 import { cleanText } from "./text.ts";
 
 export interface BusinessInput {
@@ -46,11 +47,31 @@ export interface ProductInput {
   code: string | null;
   categoryId: string | null;
   taxId: string | null;
+  /** Of one unit of the product. */
   cost: Minor;
   price: Minor;
+  // The rest can be left out: it keeps what the product already had.
+  unit?: Unit;
+  tracked?: boolean;
+  /** What there is right now. Only used when the product starts to be tracked. */
+  startStock?: number;
+  /** Warns from this amount down; null for no warning. */
+  minStock?: number | null;
+  presentations?: PresentationInput[];
 }
-export interface Product extends ProductInput {
+export interface Product {
   id: string;
+  name: string;
+  code: string | null;
+  categoryId: string | null;
+  taxId: string | null;
+  cost: Minor;
+  price: Minor;
+  unit: Unit;
+  /** The sum of its movements, or null when it is not tracked. */
+  stock: number | null;
+  minStock: number | null;
+  presentationCount: number;
   /** Changes with every new photo; null when there is none. */
   photoVersion: string | null;
 }
@@ -59,7 +80,7 @@ export type Issue =
   | "name_required" | "name_too_long" | "text_too_long" | "code_too_long"
   | "currency_required" | "currency_same" | "currency_prices_too_big" | "rate_invalid" | "tax_invalid"
   | "cost_invalid" | "price_invalid" | "price_required" | "rounding_invalid"
-  | "amount_required" | "note_required";
+  | "amount_required" | "note_required" | "stock_quantity" | "units_invalid" | "presentation_name_too_long" | "presentation_invalid" | "unit_invalid";
 export type Issues<T> = Partial<Record<keyof T, Issue>>;
 
 const isAmount = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= MAX_MINOR;
@@ -108,5 +129,9 @@ export function checkProduct(input: ProductInput): Issues<ProductInput> {
     code: input.code !== null && cleanText(input.code).length > 64 ? "code_too_long" : undefined,
     cost: isAmount(input.cost) ? undefined : "cost_invalid",
     price: isAmount(input.price) ? undefined : "price_invalid",
+    unit: input.unit === undefined || UNITS.includes(input.unit) ? undefined : "unit_invalid",
+    startStock: input.startStock === undefined || isStockAmount(input.startStock) ? undefined : "stock_quantity",
+    minStock: input.minStock === undefined || input.minStock === null || isStockAmount(input.minStock) ? undefined : "stock_quantity",
+    presentations: input.presentations?.some((item) => Object.keys(checkPresentation(item)).length) ? "presentation_invalid" : undefined,
   });
 }

@@ -6,7 +6,7 @@ import type { Platform } from "./platform.ts";
 
 export type Theme = "system" | "light" | "dark";
 
-export type Screen = "sell" | "products" | "cash" | "sales" | "settings";
+export type Screen = "sell" | "products" | "stock" | "cash" | "sales" | "settings";
 
 export interface Question {
   title: string;

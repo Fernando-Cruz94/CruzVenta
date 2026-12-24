@@ -8,13 +8,13 @@ import { ALL, BACKUP_CREATE, BACKUP_LIST, BACKUP_PREPARE, BACKUP_RESTORE, BACKUP
 
 const ORIGIN = "app://cruzventa";
 const UI = join(__dirname, "ui");
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 // Lets the checks use a throwaway folder instead of the real data.
 const testFolder = process.env.CRUZVENTA_DATA_DIR;
 if (testFolder) app.setPath("userData", testFolder);
 
-protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 let window: BrowserWindow | null = null;
 let driver: NodeSqliteDriver | null = null;
@@ -49,6 +49,9 @@ function closeDatabase(): void {
   driver?.close();
   driver = null;
 }
+
+/** With or without the final slash, depending on who asks. */
+const isOurs = (address: string) => address === ORIGIN || address.startsWith(`${ORIGIN}/`);
 
 /** Everything the interface may ask for. Only its own page is listened to. */
 function handle<Args extends unknown[]>(channel: string, action: (...args: Args) => unknown): void {
@@ -114,7 +117,12 @@ function createWindow(): void {
 
 async function begin(): Promise<void> {
   Menu.setApplicationMenu(null);
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
+  // Only the camera, only for our own page: it reads bar codes.
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, allow, details) => {
+    const types = "mediaTypes" in details ? details.mediaTypes ?? [] : [];
+    allow(permission === "media" && isOurs(details.requestingUrl) && types.length > 0 && types.every((type) => type === "video"));
+  });
+  session.defaultSession.setPermissionCheckHandler((_contents, permission, origin, details) => permission === "media" && isOurs(origin) && details.mediaType !== "audio");
   databasePath = join(app.getPath("userData"), "data", "cruzventa.db");
   backups = new NodeBackups(databasePath, join(__dirname, "backup-worker.cjs"));
   await openDatabase();
