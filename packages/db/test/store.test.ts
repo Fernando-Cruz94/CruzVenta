@@ -71,13 +71,30 @@ describe("business", () => {
     expect(edited).toMatchObject({ id: saved.id, secondCurrency: null, exchangeRate: null, pricesIncludeTax: false });
     expect(await driver.all(`SELECT COUNT(*) AS n FROM business`)).toEqual([{ n: 1 }]);
   });
-  it("does not change the main currency once there are products", async () => {
+  it("changes the main currency with products only when told to keep the numbers", async () => {
     await store.saveBusiness(business);
-    await store.saveBusiness({ ...business, baseCurrency: "HNL" });
-    const saved = await store.saveProduct(product());
-    await expect(store.saveBusiness(business)).rejects.toMatchObject({ reason: "currency_locked" });
-    await store.deleteProduct(saved.id);
+    const { id } = await store.saveProduct(product());
+    const lempira = { ...business, baseCurrency: "HNL" };
+    await expect(store.saveBusiness(lempira)).rejects.toMatchObject({ reason: "currency_change" });
+    expect((await store.getBusiness())!.baseCurrency).toBe("NIO");
+    await store.saveBusiness(lempira, { keepPriceNumbers: true });
+    expect((await store.getBusiness())!.baseCurrency).toBe("HNL");
+    expect(await store.getProduct(id)).toMatchObject({ cost: 1350, price: 1700 });
+  });
+  it("keeps the written number when the new currency has other decimals", async () => {
     await store.saveBusiness(business);
+    const { id } = await store.saveProduct(product({ cost: 1350, price: 1749 }));
+    await store.saveBusiness({ ...business, baseCurrency: "CLP" }, { keepPriceNumbers: true });
+    expect(await store.getProduct(id)).toMatchObject({ cost: 14, price: 17 });
+    await store.saveBusiness(business, { keepPriceNumbers: true });
+    expect(await store.getProduct(id)).toMatchObject({ cost: 1400, price: 1700 });
+  });
+  it("changes nothing when a price does not fit in the new currency", async () => {
+    await store.saveBusiness({ ...business, baseCurrency: "CLP" });
+    const { id } = await store.saveProduct(product({ price: 99_999_999_999 }));
+    await expect(store.saveBusiness(business, { keepPriceNumbers: true })).rejects.toMatchObject({ reason: "currency_prices_too_big" });
+    expect((await store.getBusiness())!.baseCurrency).toBe("CLP");
+    expect(await store.getProduct(id)).toMatchObject({ price: 99_999_999_999 });
   });
   it("rejects invalid data", async () => {
     await expect(store.saveBusiness({ ...business, name: " " })).rejects.toMatchObject({ reason: "invalid" });

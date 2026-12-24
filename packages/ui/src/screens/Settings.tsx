@@ -8,20 +8,20 @@ import { CATALOGS, LANGUAGE_NAMES, type Language } from "../i18n/index.ts";
 import { BusinessForm } from "./BusinessForm.tsx";
 
 export function Settings() {
-  const { store, platform, business, setBusiness, t, notify, language, setLanguage, theme, setTheme } = useApp();
+  const { store, platform, business, setBusiness, t, notify, ask, language, setLanguage, theme, setTheme } = useApp();
   const { saving, run } = useSaving();
   const [dirty, setDirty] = useState(false);
-  const [locked, setLocked] = useState(true);
   useDirty("business", dirty);
-  useEffect(() => {
-    store.countProducts().then((count) => setLocked(count > 0), () => notify("error_load", true));
-  }, [store, notify]);
 
   return (
     <div className="page">
       <div className="stack narrow">
         <h1 tabIndex={-1}>{t("nav_settings")}</h1>
-        <BusinessForm store={store} t={t} business={business} currencyLocked={locked} saving={saving} run={run} onDirty={setDirty}
+        <BusinessForm store={store} t={t} business={business} saving={saving} run={run} onDirty={setDirty}
+          confirmCurrency={(currency) => ask({
+            title: t("currency_change_title", { currency: t(`currency_${currency}` as "currency_USD") }),
+            body: t("currency_change_body"), yes: t("currency_change_yes"),
+          })}
           onSaved={(saved) => { setBusiness(saved); notify("saved"); }}
           extra={(draft, change) => (
             <label className="check">

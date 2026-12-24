@@ -8,16 +8,15 @@ import { SelectField, TextField } from "../components.tsx";
 import { focusFirstError, issueKey } from "../form.ts";
 import type { Translate } from "../i18n/index.ts";
 
-const COMMA_DECIMAL = new Set(["ARS", "BOB", "BRL", "CLP", "COP", "CRC", "EUR", "PYG", "UYU", "VES"]);
-const usualFormat = (currency: string): NumberFormat => (COMMA_DECIMAL.has(currency) ? "dot-comma" : "comma-dot");
 const writeRate = (rate: number | null, format: NumberFormat) =>
-  rate === null ? "" : formatScaled(rate, RATE_DECIMALS, format, { minDecimals: 2, grouping: false });
+  rate === null ? "" : formatScaled(rate, RATE_DECIMALS, format, { minDecimals: 2 });
 
 interface Props {
   store: Store;
   t: Translate;
   business: Business | null;
-  currencyLocked?: boolean;
+  /** Asks before existing prices move to another currency. */
+  confirmCurrency?(currency: string): Promise<boolean>;
   saving: boolean;
   run(action: () => Promise<void>): Promise<void>;
   onSaved(business: Business): void;
@@ -26,7 +25,7 @@ interface Props {
 }
 
 /** First setup and, later, the business section of Settings. */
-export function BusinessForm({ store, t, business, currencyLocked = false, saving, run, onSaved, onDirty, extra }: Props) {
+export function BusinessForm({ store, t, business, confirmCurrency, saving, run, onSaved, onDirty, extra }: Props) {
   const form = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState<BusinessInput>(business ?? {
     name: "", phone: "", address: "", baseCurrency: "", secondCurrency: null, exchangeRate: null,
@@ -46,8 +45,10 @@ export function BusinessForm({ store, t, business, currencyLocked = false, savin
     change({ numberFormat });
   }
   function changeBase(baseCurrency: string) {
-    change({ baseCurrency });
-    if (!business && baseCurrency) changeFormat(usualFormat(baseCurrency));
+    // The old rate was a price in the old currency. Picking the second currency swaps the two.
+    const secondCurrency = draft.secondCurrency === baseCurrency ? draft.baseCurrency || null : draft.secondCurrency;
+    setRateText("");
+    change({ baseCurrency, secondCurrency, exchangeRate: null });
   }
 
   function submit(event: FormEvent) {
@@ -58,14 +59,20 @@ export function BusinessForm({ store, t, business, currencyLocked = false, savin
     if (Object.keys(found).length) return focusFirstError(form.current);
     void run(async () => {
       try {
-        const saved = await store.saveBusiness(input);
+        const saved = await store.saveBusiness(input).catch(async (error: unknown) => {
+          if (!(error instanceof StoreError && error.reason === "currency_change")) throw error;
+          return (await confirmCurrency?.(input.baseCurrency)) ? store.saveBusiness(input, { keepPriceNumbers: true }) : null;
+        });
+        if (!saved) return;
         setDraft(saved);
         setRateText(writeRate(saved.exchangeRate, saved.numberFormat));
         onDirty?.(false);
         onSaved(saved);
       } catch (error) {
-        if (!(error instanceof StoreError && error.reason === "invalid")) throw error;
-        setIssues(checkBusiness(input));
+        if (!(error instanceof StoreError)) throw error;
+        if (error.reason === "currency_prices_too_big") setIssues({ baseCurrency: error.reason });
+        else if (error.reason === "invalid") setIssues(checkBusiness(input));
+        else throw error;
       }
     });
   }
@@ -93,8 +100,8 @@ export function BusinessForm({ store, t, business, currencyLocked = false, savin
       <section className="panel stack">
         <h2>{t("money")}</h2>
         <div className="pair wide">
-          <SelectField label={t("base_currency")} value={draft.baseCurrency} disabled={currencyLocked} error={problem("baseCurrency")}
-            note={t(currencyLocked ? "base_currency_locked" : "base_currency_hint")} onText={changeBase}
+          <SelectField label={t("base_currency")} value={draft.baseCurrency} error={problem("baseCurrency")}
+            note={t("base_currency_hint")} onText={changeBase}
             options={[...(draft.baseCurrency ? [] : [{ value: "", label: t("choose_currency") }]), ...currencies]} />
           <SelectField label={t("second_currency")} value={draft.secondCurrency ?? ""} error={problem("secondCurrency")}
             onText={(code) => {
@@ -106,10 +113,17 @@ export function BusinessForm({ store, t, business, currencyLocked = false, savin
         {draft.secondCurrency && draft.baseCurrency && (
           <TextField label={t("exchange_rate")} inputMode="decimal" value={rateText} error={problem("exchangeRate")}
             note={t("exchange_rate_of", { second: getCurrency(draft.secondCurrency).code, base: getCurrency(draft.baseCurrency).code })}
+            onBlur={() => {
+              const rate = parseScaled(rateText, RATE_DECIMALS, draft.numberFormat);
+              if (rate !== null) setRateText(writeRate(rate, draft.numberFormat));
+            }}
             onText={(text) => { setRateText(text); change({ exchangeRate: null }); }} />
         )}
-        <SelectField label={t("number_format")} value={draft.numberFormat} onText={(value) => changeFormat(value as NumberFormat)}
-          options={[{ value: "comma-dot", label: "1,234.50" }, { value: "dot-comma", label: "1.234,50" }]} />
+        {business && (
+          <SelectField label={t("number_format")} aside={t("optional")} note={t("number_format_hint")} value={draft.numberFormat}
+            onText={(value) => changeFormat(value as NumberFormat)}
+            options={[{ value: "comma-dot", label: t("number_format_usual", { example: "1,234.50" }) }, { value: "dot-comma", label: "1.234,50" }]} />
+        )}
         {extra?.(draft, change)}
       </section>
       <button className="button primary large" aria-disabled={saving}>{t(saving ? "saving" : business ? "save" : "setup_start")}</button>

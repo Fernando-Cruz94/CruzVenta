@@ -54,8 +54,13 @@ try {
   await button("Empezar").click();
   await page.getByText("Escribe un nombre.").waitFor();
   await field("Nombre del negocio").fill("Pulpería La Esquina");
-  await field("Moneda principal").selectOption("NIO");
+  await field("Moneda principal").selectOption("VES");
   await field("Segunda moneda").selectOption("USD");
+  await field("Tipo de cambio").fill("4000.5");
+  await field("Tipo de cambio").blur();
+  assert.equal(await field("Tipo de cambio").inputValue(), "4,000.50");
+  await field("Moneda principal").selectOption("NIO");
+  assert.equal(await field("Tipo de cambio").inputValue(), "");
   await field("Tipo de cambio").fill("36,60");
   await button("Empezar").click();
   await page.getByText("Escribe un número mayor que cero. Por ejemplo: 36.50").waitFor();
@@ -110,8 +115,8 @@ try {
   await field("Nombre").fill("Jabón de ropa");
   await field(/^Precio/).fill("28");
   const png = await page.evaluate(() => {
-    const c = document.createElement("canvas"); c.width = 1600; c.height = 1000;
-    const x = c.getContext("2d"); x.fillStyle = "#4aa889"; x.fillRect(0, 0, 1600, 1000); x.fillStyle = "#fff"; x.fillRect(500, 300, 600, 400);
+    const c = document.createElement("canvas"); c.width = 1000; c.height = 1600;
+    const x = c.getContext("2d"); x.fillStyle = "#4aa889"; x.fillRect(0, 0, 1000, 1600); x.fillStyle = "#fff"; x.fillRect(200, 100, 600, 1400);
     return c.toDataURL("image/png").split(",")[1];
   });
   await page.locator('input[type="file"]').first().setInputFiles({ name: "bad.png", mimeType: "image/png", buffer: Buffer.from("no") });
@@ -120,6 +125,8 @@ try {
   await page.locator(".toast button").click();
   await page.locator('input[type="file"]').first().setInputFiles({ name: "soap.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
   await page.locator(".photo.big img").waitFor();
+  const [frame, picture] = await Promise.all([".photo.big", ".photo.big img"].map((s) => page.locator(s).boundingBox()));
+  assert.ok(picture.height <= frame.height + 1 && picture.width <= frame.width + 1, "The photo is cut");
   await shot("04-photo");
   await button("Guardar").dblclick();
   await row("Jabón").locator("img").waitFor();
@@ -144,9 +151,28 @@ try {
   await button("Guardar").click();
   await row("Gaseosa").getByText("Pierdes C$ 1.26").waitFor();
 
-  // Settings: currency is locked, tax in use is protected
+  // Settings: the main currency changes only after a yes, and prices keep their number
+  const changeCurrency = async (code, rate, answer) => {
+    await button("Ajustes").click();
+    await field("Moneda principal").selectOption(code);
+    await field("Tipo de cambio").fill(rate);
+    await button("Guardar").click();
+    await page.getByText("No se convierten").waitFor();
+    if (code === "HNL") await shot("05b-currency");
+    await button(answer).click();
+  };
+  await changeCurrency("HNL", "24.5", "Cancelar");
+  await button("Guardar").click();
+  await button("Cambiar moneda").click();
+  await page.getByText("Guardado", { exact: true }).waitFor();
+  await button("Productos").click();
+  await row("Arroz").getByText("L 22.00", { exact: true }).waitFor();
+  await changeCurrency("NIO", "36.60", "Cambiar moneda");
+  await button("Productos").click();
+  await row("Arroz").getByText("C$ 22.00", { exact: true }).waitFor();
+
+  // A tax in use is protected
   await button("Ajustes").click();
-  assert.equal(await field("Moneda principal").isDisabled(), true);
   await button("Quitar: IVA").click();
   await button("Quitar").last().click();
   await page.getByText("Hay productos con este impuesto").waitFor();

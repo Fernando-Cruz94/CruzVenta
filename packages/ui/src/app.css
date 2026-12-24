@@ -83,7 +83,7 @@ h1:focus, h2:focus { outline: none; }
 .product-row .numbers { text-align: right; white-space: nowrap; }
 .product-row .numbers b { font-size: 17px; }
 .product-row .loss { color: var(--danger); }
-.photo { display: grid; place-items: center; overflow: hidden; border-radius: 12px; color: var(--k, var(--muted)); background: color-mix(in srgb, var(--k, var(--muted)) 16%, var(--card)); }
+.photo { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; border-radius: 12px; color: var(--k, var(--muted)); background: color-mix(in srgb, var(--k, var(--muted)) 16%, var(--card)); }
 .photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .photo.small { width: 56px; height: 52px; font-size: 20px; font-weight: 700; }
 .photo.big { height: 170px; font-size: 56px; font-weight: 700; }

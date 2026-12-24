@@ -25,7 +25,7 @@ async function open() {
   shell(`am start -W -n ${pkg}/.MainActivity`);
   page = await (await device.webView({ pkg })).page();
   page.setDefaultTimeout(8000);
-  page.on("console", (m) => { if (m.type() === "error") problems.push(m.text()); });
+  page.on("console", (m) => { if (m.type() === "error") problems.push(`${m.text()} ${m.location().url}`); });
   page.on("pageerror", (e) => problems.push(String(e)));
 }
 const button = (name) => page.getByRole("button", { name, exact: true });
@@ -85,7 +85,7 @@ try {
   if (!(await button("Seguir editando").isVisible())) await back(); // The first press may only hide the keyboard.
   await button("Seguir editando").waitFor();
   await back();
-  assert.equal(await field("Precio").inputValue(), "18");
+  assert.equal(Number(await field("Precio").inputValue()), 18);
   await button("Guardar").click();
   await row("Azúcar").getByText("C$ 18.00").waitFor();
 

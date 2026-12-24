@@ -8,7 +8,8 @@ Al abrir CruzVenta por primera vez, escribe:
 2. **Moneda principal:** la moneda en la que escribes tus precios.
 3. **Segunda moneda:** si también recibes otra, como dólares. Si no, deja "Solo uso una moneda".
 4. **Tipo de cambio:** cuánto vale 1 unidad de la segunda moneda. Por ejemplo, si 1 dólar vale 36.60 córdobas, escribe 36.60.
-5. **Cómo escribes los números:** con punto para los centavos (1,234.50) o con coma (1.234,50).
+
+Usa el **punto para los centavos**: 36.60. La coma separa los miles y es opcional: puedes escribir 4000 o 4,000.
 
 Toca **Empezar**.
 
@@ -16,8 +17,9 @@ Toca **Empezar**.
 
 Entra a **Ajustes**, cambia lo que necesites y toca **Guardar**.
 
-- **La moneda principal** ya no se puede cambiar cuando hay productos, porque sus precios están escritos en ella.
+- **La moneda principal** se puede cambiar aunque ya tengas productos. CruzVenta te pregunta antes. Los precios conservan su número y **no se convierten**: C$ 18.00 pasa a ser US$ 18.00. Después, revisa tus precios y escribe el nuevo tipo de cambio.
 - **El tipo de cambio** lo actualizas tú cuando cambie. CruzVenta no lo busca en internet.
+- **El formato de los números** es opcional. Cámbialo solo si usas la coma para los centavos (1.234,50).
 
 ## Impuestos
 

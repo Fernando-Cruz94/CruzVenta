@@ -55,7 +55,7 @@ export interface Product extends ProductInput {
 
 export type Issue =
   | "name_required" | "name_too_long" | "text_too_long" | "code_too_long"
-  | "currency_required" | "currency_same" | "rate_invalid" | "tax_invalid"
+  | "currency_required" | "currency_same" | "currency_prices_too_big" | "rate_invalid" | "tax_invalid"
   | "cost_invalid" | "price_invalid";
 export type Issues<T> = Partial<Record<keyof T, Issue>>;
 

@@ -29,7 +29,7 @@ export function ProductForm({ product, categoryId, categories, taxes, onSaved, o
   const form = useRef<HTMLFormElement>(null);
   const { decimals } = getCurrency(business.baseCurrency);
   const format = business.numberFormat;
-  const write = (amount: number) => formatScaled(amount, decimals, format, { grouping: false });
+  const write = (amount: number) => formatScaled(amount, decimals, format);
   const money = (amount: number) => formatMoney(amount, business.baseCurrency, format, business.secondCurrency);
 
   const [draft, setDraft] = useState({
@@ -53,6 +53,11 @@ export function ProductForm({ product, categoryId, categories, taxes, onSaved, o
     setDraft((old) => ({ ...old, ...values }));
     setIssues((old) => Object.fromEntries(Object.entries(old).filter(([key]) => !(key in values))));
     setDirty(true);
+  }
+  /** Shows "4000" as "4,000.00" once the person leaves the field. */
+  function tidy(key: "cost" | "price") {
+    const amount = parseMoney(draft[key], decimals, format);
+    if (amount !== null) setDraft((old) => ({ ...old, [key]: write(amount) }));
   }
   async function pickPhoto(input: HTMLInputElement) {
     const file = input.files?.[0];
@@ -114,8 +119,8 @@ export function ProductForm({ product, categoryId, categories, taxes, onSaved, o
           </div>
           <TextField label={t("product_name")} maxLength={80} autoFocus={!product} value={draft.name} error={problem("name")} onText={(name) => change({ name })} />
           <div className="pair">
-            <TextField label={t("product_cost")} aside={t("optional")} inputMode="decimal" value={draft.cost} error={problem("cost")} onText={(text) => change({ cost: text })} />
-            <TextField label={t(taxRate && !included ? "product_price_before_tax" : "product_price")} inputMode="decimal" value={draft.price} error={problem("price")} onText={(text) => change({ price: text })} />
+            <TextField label={t("product_cost")} aside={t("optional")} inputMode="decimal" value={draft.cost} error={problem("cost")} onBlur={() => tidy("cost")} onText={(text) => change({ cost: text })} />
+            <TextField label={t(taxRate && !included ? "product_price_before_tax" : "product_price")} inputMode="decimal" value={draft.price} error={problem("price")} onBlur={() => tidy("price")} onText={(text) => change({ price: text })} />
           </div>
           <Earnings cost={cost} price={price} taxRate={taxRate} included={included} money={money} />
           <div className="field">

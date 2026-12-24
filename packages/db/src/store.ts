@@ -1,12 +1,12 @@
 import {
-  checkBusiness, checkCategory, checkProduct, checkTax, cleanText, searchText,
+  checkBusiness, checkCategory, checkProduct, checkTax, cleanText, getCurrency, MAX_MINOR, searchText,
   type Business, type BusinessInput, type Category, type CategoryColor, type CategoryInput,
   type NumberFormat, type Product, type ProductInput, type Tax, type TaxInput,
 } from "@cruzventa/core";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
 import { migrate } from "./schema.ts";
 
-export type StoreErrorReason = "invalid" | "code_taken" | "currency_locked" | "tax_in_use" | "not_found";
+export type StoreErrorReason = "invalid" | "code_taken" | "currency_change" | "currency_prices_too_big" | "tax_in_use" | "not_found";
 
 export class StoreError extends Error {
   readonly reason: StoreErrorReason;
@@ -74,11 +74,17 @@ export class Store {
     return row ? { ...row, pricesIncludeTax: row.pricesIncludeTax === 1 } : null;
   }
 
-  async saveBusiness(input: BusinessInput): Promise<Business> {
+  /**
+   * With products already priced, a new main currency needs `keepPriceNumbers`: 18.00 stays 18.00
+   * in the new currency. Without it nothing is saved, so the caller can ask first.
+   */
+  async saveBusiness(input: BusinessInput, options: { keepPriceNumbers?: boolean } = {}): Promise<Business> {
     if (Object.keys(checkBusiness(input)).length) throw new StoreError("invalid");
     const current = await this.getBusiness();
-    if (current && current.baseCurrency !== input.baseCurrency && (await this.countProducts())) {
-      throw new StoreError("currency_locked");
+    let repricing: Statement[] = [];
+    if (current && current.baseCurrency !== input.baseCurrency) {
+      if (!options.keepPriceNumbers && (await this.countProducts())) throw new StoreError("currency_change");
+      repricing = await this.repricing(current.baseCurrency, input.baseCurrency);
     }
     const values: SqlValue[] = [
       cleanText(input.name), cleanText(input.phone), cleanText(input.address), input.baseCurrency, input.secondCurrency,
@@ -98,8 +104,25 @@ export class Store {
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             params: [...values, crypto.randomUUID(), now, now, this.deviceId],
           },
+      ...repricing,
     ]);
     return (await this.getBusiness())!;
+  }
+
+  /** Amounts are stored in the smallest unit, so currencies with other decimals need them rescaled. */
+  private async repricing(from: string, to: string): Promise<Statement[]> {
+    const shift = getCurrency(to).decimals - getCurrency(from).decimals;
+    if (!shift) return [];
+    const factor = 10 ** Math.abs(shift);
+    if (shift > 0) {
+      const tooBig = await this.driver.all(`SELECT 1 FROM products WHERE MAX(cost, price) > ? LIMIT 1`, [Math.floor(MAX_MINOR / factor)]);
+      if (tooBig.length) throw new StoreError("currency_prices_too_big");
+    }
+    const scaled = (column: string) => (shift > 0 ? `${column} * ${factor}` : `(${column} + ${factor / 2}) / ${factor}`);
+    return [{
+      sql: `UPDATE products SET cost = ${scaled("cost")}, price = ${scaled("price")}, updated_at = ?, device_id = ?`,
+      params: [this.now(), this.deviceId],
+    }];
   }
 
   // Taxes
