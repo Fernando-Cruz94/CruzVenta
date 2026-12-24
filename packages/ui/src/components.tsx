@@ -1,0 +1,101 @@
+import { useEffect, useId, useRef, type ComponentProps, type ReactNode } from "react";
+import type { CategoryColor } from "@cruzventa/core";
+import { useBack } from "./context.tsx";
+
+const ICONS = {
+  products: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8",
+  settings: "M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+  close: "M6 6l12 12M18 6L6 18",
+  plus: "M12 5v14M5 12h14",
+};
+
+export const Icon = ({ name }: { name: keyof typeof ICONS }) => (
+  <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[name]} /></svg>
+);
+
+interface FieldProps {
+  label: string;
+  aside?: string;
+  note?: string;
+  error?: string | false;
+}
+
+interface ControlIds {
+  id: string;
+  "aria-describedby": string | undefined;
+  "aria-invalid": boolean;
+}
+
+export function Field({ label, aside, note, error, children }: FieldProps & { children: (ids: ControlIds) => ReactNode }) {
+  const id = useId();
+  const message = error || note;
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={id}>{label}{aside && <small> ({aside})</small>}</label>
+      {children({ id, "aria-describedby": message ? `${id}-note` : undefined, "aria-invalid": Boolean(error) })}
+      {message && <span id={`${id}-note`} className={error ? "field-error" : "field-note"}>{message}</span>}
+    </div>
+  );
+}
+
+type TextFieldProps = FieldProps & Omit<ComponentProps<"input">, "onChange" | "value"> & { value: string; onText(text: string): void };
+
+export const TextField = ({ label, aside, note, error, onText, ...input }: TextFieldProps) => (
+  <Field label={label} aside={aside} note={note} error={error}>
+    {(ids) => <input className="input" autoComplete="off" {...input} {...ids} onChange={(event) => onText(event.target.value)} />}
+  </Field>
+);
+
+type SelectFieldProps = FieldProps & {
+  value: string;
+  onText(value: string): void;
+  options: Array<{ value: string; label: string }>;
+  disabled?: boolean;
+};
+
+export const SelectField = ({ label, aside, note, error, value, onText, options, disabled }: SelectFieldProps) => (
+  <Field label={label} aside={aside} note={note} error={error}>
+    {(ids) => (
+      <select className="input" {...ids} value={value} disabled={disabled} onChange={(event) => onText(event.target.value)}>
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    )}
+  </Field>
+);
+
+export function Segments<T extends string>({ label, value, options, onPick }: {
+  label: string; value: T; options: Array<{ value: T; label: string; color?: CategoryColor }>; onPick(value: T): void;
+}) {
+  const id = useId();
+  return (
+    <div className="field" role="group" aria-labelledby={id}>
+      <span className="field-label" id={id}>{label}</span>
+      <div className="segments">
+        {options.map((option) => (
+          <button key={option.value} type="button" className="button" aria-pressed={option.value === value} onClick={() => onPick(option.value)}>
+            {option.color && <i className="swatch" data-color={option.color} />}{option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function Modal({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  useBack(true, onClose);
+  useEffect(() => {
+    const dialog = ref.current!;
+    if (!dialog.open) dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog ref={ref} aria-labelledby={id} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+      <div className="stack">
+        <h2 id={id}>{title}</h2>
+        {children}
+      </div>
+    </dialog>
+  );
+}

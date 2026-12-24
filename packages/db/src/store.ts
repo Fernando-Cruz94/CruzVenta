@@ -1,0 +1,259 @@
+import {
+  checkBusiness, checkCategory, checkProduct, checkTax, cleanText, searchText,
+  type Business, type BusinessInput, type Category, type CategoryColor, type CategoryInput,
+  type NumberFormat, type Product, type ProductInput, type Tax, type TaxInput,
+} from "@cruzventa/core";
+import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
+import { migrate } from "./schema.ts";
+
+export type StoreErrorReason = "invalid" | "code_taken" | "currency_locked" | "tax_in_use" | "not_found";
+
+export class StoreError extends Error {
+  readonly reason: StoreErrorReason;
+  constructor(reason: StoreErrorReason) {
+    super(`Store error: ${reason}`);
+    this.reason = reason;
+  }
+}
+
+export interface ProductQuery {
+  text?: string;
+  categoryId?: string | null;
+  limit: number;
+  offset?: number;
+}
+
+/** A new photo, `null` to remove it, or `undefined` to leave it as it is. */
+export type PhotoChange = string | null | undefined;
+
+const PRODUCT_COLUMNS = `p.id, p.name, p.code, p.category_id AS categoryId, p.tax_id AS taxId, p.cost, p.price,
+  f.version AS photoVersion FROM products p LEFT JOIN product_photos f ON f.product_id = p.id`;
+
+const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&");
+
+export class Store {
+  private readonly driver: SqlDriver;
+  private readonly deviceId: string;
+
+  private constructor(driver: SqlDriver, deviceId: string) {
+    this.driver = driver;
+    this.deviceId = deviceId;
+  }
+
+  static async open(driver: SqlDriver): Promise<Store> {
+    await migrate(driver);
+    await driver.batch([
+      { sql: `INSERT OR IGNORE INTO local_meta (key, value) VALUES ('device_id', ?)`, params: [crypto.randomUUID()] },
+    ]);
+    const rows = await driver.all<{ value: string }>(`SELECT value FROM local_meta WHERE key = 'device_id'`);
+    return new Store(driver, rows[0]!.value);
+  }
+
+  // Preferences of this device: theme and language.
+
+  async getPreference(key: string): Promise<string | null> {
+    const rows = await this.driver.all<{ value: string }>(`SELECT value FROM local_meta WHERE key = ?`, [`pref_${key}`]);
+    return rows[0]?.value ?? null;
+  }
+
+  async setPreference(key: string, value: string): Promise<void> {
+    await this.driver.batch([
+      { sql: `INSERT OR REPLACE INTO local_meta (key, value) VALUES (?, ?)`, params: [`pref_${key}`, value] },
+    ]);
+  }
+
+  // Business
+
+  async getBusiness(): Promise<Business | null> {
+    const rows = await this.driver.all<Omit<Business, "pricesIncludeTax"> & { pricesIncludeTax: number; numberFormat: NumberFormat }>(
+      `SELECT id, name, phone, address, base_currency AS baseCurrency, second_currency AS secondCurrency,
+        exchange_rate AS exchangeRate, number_format AS numberFormat, prices_include_tax AS pricesIncludeTax,
+        updated_at AS updatedAt FROM business WHERE deleted_at IS NULL LIMIT 1`,
+    );
+    const row = rows[0];
+    return row ? { ...row, pricesIncludeTax: row.pricesIncludeTax === 1 } : null;
+  }
+
+  async saveBusiness(input: BusinessInput): Promise<Business> {
+    if (Object.keys(checkBusiness(input)).length) throw new StoreError("invalid");
+    const current = await this.getBusiness();
+    if (current && current.baseCurrency !== input.baseCurrency && (await this.countProducts())) {
+      throw new StoreError("currency_locked");
+    }
+    const values: SqlValue[] = [
+      cleanText(input.name), cleanText(input.phone), cleanText(input.address), input.baseCurrency, input.secondCurrency,
+      input.secondCurrency === null ? null : input.exchangeRate, input.numberFormat, input.pricesIncludeTax ? 1 : 0,
+    ];
+    const now = this.now();
+    await this.driver.batch([
+      current
+        ? {
+            sql: `UPDATE business SET name = ?, phone = ?, address = ?, base_currency = ?, second_currency = ?,
+              exchange_rate = ?, number_format = ?, prices_include_tax = ?, updated_at = ?, device_id = ? WHERE id = ?`,
+            params: [...values, now, this.deviceId, current.id],
+          }
+        : {
+            sql: `INSERT INTO business (name, phone, address, base_currency, second_currency, exchange_rate,
+              number_format, prices_include_tax, id, created_at, updated_at, device_id)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            params: [...values, crypto.randomUUID(), now, now, this.deviceId],
+          },
+    ]);
+    return (await this.getBusiness())!;
+  }
+
+  // Taxes
+
+  listTaxes(): Promise<Tax[]> {
+    return this.driver.all<Tax>(`SELECT id, name, rate FROM taxes WHERE deleted_at IS NULL ORDER BY created_at, id`);
+  }
+
+  async saveTax(input: TaxInput, id?: string): Promise<string> {
+    if (Object.keys(checkTax(input)).length) throw new StoreError("invalid");
+    return this.saveRow("taxes", { name: cleanText(input.name), rate: input.rate }, id);
+  }
+
+  /** A tax in use stays: removing it would silently change what products earn. */
+  async deleteTax(id: string): Promise<void> {
+    const used = await this.driver.all(`SELECT 1 FROM products WHERE tax_id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+    if (used.length) throw new StoreError("tax_in_use");
+    await this.driver.batch([this.softDelete("taxes", id)]);
+  }
+
+  // Categories
+
+  listCategories(): Promise<Category[]> {
+    return this.driver.all<Category>(
+      `SELECT id, name, color FROM categories WHERE deleted_at IS NULL ORDER BY created_at, id`,
+    );
+  }
+
+  async saveCategory(input: CategoryInput, id?: string): Promise<string> {
+    if (Object.keys(checkCategory(input)).length) throw new StoreError("invalid");
+    return this.saveRow("categories", { name: cleanText(input.name), color: input.color satisfies CategoryColor }, id);
+  }
+
+  /** Its products are kept, without a category. */
+  async deleteCategory(id: string): Promise<void> {
+    await this.driver.batch([
+      {
+        sql: `UPDATE products SET category_id = NULL, updated_at = ?, device_id = ? WHERE category_id = ?`,
+        params: [this.now(), this.deviceId, id],
+      },
+      this.softDelete("categories", id),
+    ]);
+  }
+
+  // Products
+
+  async countProducts(query: Omit<ProductQuery, "limit" | "offset"> = {}): Promise<number> {
+    const { where, params } = this.productFilter(query);
+    const rows = await this.driver.all<{ total: number }>(`SELECT COUNT(*) AS total FROM products p ${where}`, params);
+    return rows[0]!.total;
+  }
+
+  listProducts(query: ProductQuery): Promise<Product[]> {
+    const { where, params } = this.productFilter(query);
+    return this.driver.all<Product>(
+      `SELECT ${PRODUCT_COLUMNS} ${where} ORDER BY p.name_search, p.id LIMIT ? OFFSET ?`,
+      [...params, query.limit, query.offset ?? 0],
+    );
+  }
+
+  async getProduct(id: string): Promise<Product | null> {
+    const rows = await this.driver.all<Product>(`SELECT ${PRODUCT_COLUMNS} WHERE p.id = ? AND p.deleted_at IS NULL`, [id]);
+    return rows[0] ?? null;
+  }
+
+  async getPhoto(productId: string): Promise<string | null> {
+    const rows = await this.driver.all<{ data: string }>(`SELECT data FROM product_photos WHERE product_id = ?`, [productId]);
+    return rows[0]?.data ?? null;
+  }
+
+  /** Saves the product and its photo together. */
+  async saveProduct(input: ProductInput, id?: string, photo?: PhotoChange): Promise<Product> {
+    if (Object.keys(checkProduct(input)).length) throw new StoreError("invalid");
+    const code = cleanText(input.code ?? "") || null;
+    if (code) {
+      const taken = await this.driver.all(
+        `SELECT 1 FROM products WHERE code = ? AND deleted_at IS NULL AND id <> ? LIMIT 1`, [code, id ?? ""],
+      );
+      if (taken.length) throw new StoreError("code_taken");
+    }
+    if (id && !(await this.getProduct(id))) throw new StoreError("not_found");
+    const productId = id ?? crypto.randomUUID();
+    const statements = [
+      this.upsert("products", productId, !id, {
+        name: cleanText(input.name), name_search: searchText(input.name), code,
+        category_id: input.categoryId, tax_id: input.taxId, cost: input.cost, price: input.price,
+      }),
+    ];
+    if (photo !== undefined) {
+      statements.push({ sql: `DELETE FROM product_photos WHERE product_id = ?`, params: [productId] });
+    }
+    if (photo) {
+      const now = this.now();
+      statements.push({
+        sql: `INSERT INTO product_photos (product_id, data, version, created_at, updated_at, device_id) VALUES (?, ?, ?, ?, ?, ?)`,
+        params: [productId, photo, crypto.randomUUID(), now, now, this.deviceId],
+      });
+    }
+    await this.driver.batch(statements);
+    return (await this.getProduct(productId))!;
+  }
+
+  async deleteProduct(id: string): Promise<void> {
+    await this.driver.batch([this.softDelete("products", id)]);
+  }
+
+  // Helpers
+
+  private productFilter({ text, categoryId }: Omit<ProductQuery, "limit" | "offset">) {
+    const conditions = ["p.deleted_at IS NULL"];
+    const params: SqlValue[] = [];
+    if (categoryId) {
+      conditions.push("p.category_id = ?");
+      params.push(categoryId);
+    }
+    for (const word of searchText(text ?? "").split(" ").filter(Boolean)) {
+      conditions.push(`(p.name_search LIKE ? ESCAPE '\\' OR p.code LIKE ? ESCAPE '\\')`);
+      params.push(`%${escapeLike(word)}%`, `${escapeLike(word)}%`);
+    }
+    return { where: `WHERE ${conditions.join(" AND ")}`, params };
+  }
+
+  private async saveRow(table: "taxes" | "categories", values: Record<string, SqlValue>, id?: string): Promise<string> {
+    const rowId = id ?? crypto.randomUUID();
+    await this.driver.batch([this.upsert(table, rowId, !id, values)]);
+    return rowId;
+  }
+
+  private upsert(table: string, id: string, isNew: boolean, values: Record<string, SqlValue>): Statement {
+    const now = this.now();
+    const row: Record<string, SqlValue> = { ...values, updated_at: now, device_id: this.deviceId };
+    if (isNew) {
+      const full = { id, created_at: now, ...row };
+      const names = Object.keys(full);
+      return {
+        sql: `INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`,
+        params: Object.values(full),
+      };
+    }
+    return {
+      sql: `UPDATE ${table} SET ${Object.keys(row).map((name) => `${name} = ?`).join(", ")} WHERE id = ? AND deleted_at IS NULL`,
+      params: [...Object.values(row), id],
+    };
+  }
+
+  private softDelete(table: string, id: string): Statement {
+    const now = this.now();
+    return {
+      sql: `UPDATE ${table} SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ? AND deleted_at IS NULL`,
+      params: [now, now, this.deviceId, id],
+    };
+  }
+
+  private now(): string {
+    return new Date().toISOString();
+  }
+}

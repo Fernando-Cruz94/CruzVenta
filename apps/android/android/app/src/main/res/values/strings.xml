@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">CruzVenta</string>
+    <string name="title_activity_main">CruzVenta</string>
+    <string name="package_name">com.cruzventa.app</string>
+    <string name="custom_url_scheme">com.cruzventa.app</string>
+</resources>

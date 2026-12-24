@@ -1,0 +1,108 @@
+import type { Minor, NumberFormat } from "./money.ts";
+import { findCurrency } from "./currencies.ts";
+import { MAX_MINOR, RATE_SCALE, TAX_SCALE } from "./money.ts";
+import { cleanText } from "./text.ts";
+
+export interface BusinessInput {
+  name: string;
+  phone: string;
+  address: string;
+  baseCurrency: string;
+  secondCurrency: string | null;
+  /** Base units per one secondary unit, times RATE_SCALE. */
+  exchangeRate: number | null;
+  numberFormat: NumberFormat;
+  pricesIncludeTax: boolean;
+}
+export interface Business extends BusinessInput {
+  id: string;
+  updatedAt: string;
+}
+
+export interface TaxInput {
+  name: string;
+  /** Percentage times TAX_SCALE. */
+  rate: number;
+}
+export interface Tax extends TaxInput {
+  id: string;
+}
+
+export const CATEGORY_COLORS = ["clay", "blue", "ochre", "berry", "teal", "plum", "slate", "moss"] as const;
+export type CategoryColor = (typeof CATEGORY_COLORS)[number];
+
+export interface CategoryInput {
+  name: string;
+  color: CategoryColor;
+}
+export interface Category extends CategoryInput {
+  id: string;
+}
+
+export interface ProductInput {
+  name: string;
+  code: string | null;
+  categoryId: string | null;
+  taxId: string | null;
+  cost: Minor;
+  price: Minor;
+}
+export interface Product extends ProductInput {
+  id: string;
+  /** Changes with every new photo; null when there is none. */
+  photoVersion: string | null;
+}
+
+export type Issue =
+  | "name_required" | "name_too_long" | "text_too_long" | "code_too_long"
+  | "currency_required" | "currency_same" | "rate_invalid" | "tax_invalid"
+  | "cost_invalid" | "price_invalid";
+export type Issues<T> = Partial<Record<keyof T, Issue>>;
+
+const isAmount = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= MAX_MINOR;
+
+function nameIssue(name: string): Issue | undefined {
+  const clean = cleanText(name);
+  if (!clean) return "name_required";
+  return clean.length > 80 ? "name_too_long" : undefined;
+}
+
+function compact<T>(issues: Issues<T>): Issues<T> {
+  return Object.fromEntries(Object.entries(issues).filter(([, issue]) => issue)) as Issues<T>;
+}
+
+export function checkBusiness(input: BusinessInput): Issues<BusinessInput> {
+  const second = input.secondCurrency;
+  const rate = input.exchangeRate;
+  return compact<BusinessInput>({
+    name: nameIssue(input.name),
+    phone: cleanText(input.phone).length > 40 ? "text_too_long" : undefined,
+    address: cleanText(input.address).length > 200 ? "text_too_long" : undefined,
+    baseCurrency: findCurrency(input.baseCurrency) ? undefined : "currency_required",
+    secondCurrency:
+      second === null ? undefined
+        : !findCurrency(second) ? "currency_required"
+          : second === input.baseCurrency ? "currency_same" : undefined,
+    exchangeRate:
+      second !== null && !(rate !== null && Number.isSafeInteger(rate) && rate > 0 && rate <= 1_000_000 * RATE_SCALE)
+        ? "rate_invalid" : undefined,
+  });
+}
+
+export function checkTax(input: TaxInput): Issues<TaxInput> {
+  const valid = Number.isSafeInteger(input.rate) && input.rate >= 0 && input.rate <= 100 * TAX_SCALE;
+  return compact<TaxInput>({ name: nameIssue(input.name), rate: valid ? undefined : "tax_invalid" });
+}
+
+export function checkCategory(input: CategoryInput): Issues<CategoryInput> {
+  return compact<CategoryInput>({ name: nameIssue(input.name) });
+}
+
+export function checkProduct(input: ProductInput): Issues<ProductInput> {
+  return compact<ProductInput>({
+    name: nameIssue(input.name),
+    code: input.code !== null && cleanText(input.code).length > 64 ? "code_too_long" : undefined,
+    cost: isAmount(input.cost) ? undefined : "cost_invalid",
+    price: isAmount(input.price) ? undefined : "price_invalid",
+  });
+}

@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# These must keep Unix line endings to run
+gradlew text eol=lf
+*.sh text eol=lf

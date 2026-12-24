@@ -1,0 +1,47 @@
+/* Every color, size and radius of the program lives here. */
+:root {
+  color-scheme: light;
+  --font: "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  --radius: 14px;
+  --radius-small: 10px;
+  --touch: 48px;
+
+  --bg: #edf0f5;
+  --card: #ffffff;
+  --ink: #131c30;
+  --muted: #535e75;
+  --line: #d0d7e3;
+  --control-line: #7d889d;
+  --primary: #1a2f5f;
+  --on-primary: #ffffff;
+  --soft: #dbe3f3;
+  --danger: #a3271c;
+  --danger-soft: #fbe4e1;
+  --veil: rgb(8 12 18 / 0.55);
+
+  --on-category: #ffffff;
+  --cat-clay: #a8430f;
+  --cat-blue: #12659a;
+  --cat-ochre: #846000;
+  --cat-berry: #a02c5e;
+  --cat-teal: #0c7062;
+  --cat-plum: #6b4a8a;
+  --cat-slate: #4c5a6e;
+  --cat-moss: #4d6b1f;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0c1220;
+  --card: #151e31;
+  --ink: #e8edf7;
+  --muted: #9dabc4;
+  --line: #293650;
+  --control-line: #6d7c99;
+  --primary: #9db9f5;
+  --on-primary: #0d1c40;
+  --soft: #253559;
+  --danger: #ffb0a6;
+  --danger-soft: #4a201c;
+  --veil: rgb(0 0 0 / 0.65);
+}
