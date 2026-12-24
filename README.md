@@ -33,4 +33,4 @@ Requires Node 24. Android also needs Android Studio.
 | `npm run build:android && bash scripts/android-build.sh` | Builds the test APK in `release/android` |
 | `node scripts/android-check.mjs` | Walks through the app on a running emulator |
 
-Planning documents (in Spanish): [Vision.md](Vision.md) and [Plan.md](Plan.md). Third-party licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Third-party licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
