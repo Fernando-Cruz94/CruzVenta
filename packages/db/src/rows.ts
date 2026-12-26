@@ -10,6 +10,8 @@ export function insertRow(table: string, values: Record<string, SqlValue>, now: 
   return { sql: `INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`, params: Object.values(row) };
 }
 
+export const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&");
+
 /** The stock of a product: always the sum of its movements. `product` is a column or a placeholder. */
 export const stockOf = (product: string) => `(SELECT COALESCE(SUM(m.quantity), 0) FROM stock_movements m WHERE m.product_id = ${product})`;
 
@@ -23,17 +25,18 @@ interface StockMove {
   saleLineId?: string;
   countId?: string;
   refundLineId?: string;
+  purchaseLineId?: string;
 }
 
 /** Writes a movement of a tracked product, and nothing for the others. A first movement is only for untracked ones. */
 export function moveStock(move: StockMove, id: string, now: string, deviceId: string): Statement {
   const initial = move.kind === "initial";
   return {
-    sql: `INSERT INTO stock_movements (id, product_id, kind, reason, note, quantity, cost, currency, sale_line_id, count_id, refund_line_id, created_at, updated_at, device_id)
-      SELECT ?, id, ?, ?, ?, moved, cost, currency, ?, ?, ?, ?, ?, ? FROM (
+    sql: `INSERT INTO stock_movements (id, product_id, kind, reason, note, quantity, cost, currency, sale_line_id, count_id, refund_line_id, purchase_line_id, created_at, updated_at, device_id)
+      SELECT ?, id, ?, ?, ?, moved, cost, currency, ?, ?, ?, ?, ?, ?, ? FROM (
         SELECT p.id, ${move.quantity.sql} AS moved, NULLIF(p.cost, 0) AS cost, (SELECT base_currency FROM business WHERE deleted_at IS NULL LIMIT 1) AS currency
         FROM products p WHERE p.id = ? AND p.tracked = ${initial ? 0 : 1})${initial ? "" : " WHERE moved <> 0"}`,
-    params: [id, move.kind, move.reason ?? null, move.note ?? "", move.saleLineId ?? null, move.countId ?? null, move.refundLineId ?? null, now, now, deviceId,
+    params: [id, move.kind, move.reason ?? null, move.note ?? "", move.saleLineId ?? null, move.countId ?? null, move.refundLineId ?? null, move.purchaseLineId ?? null, now, now, deviceId,
       ...(move.quantity.params ?? []), move.productId],
   };
 }

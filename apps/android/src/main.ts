@@ -10,6 +10,7 @@ start({
   version: __VERSION__,
   canTakePhoto: true,
   openDatabase,
+  openTries: 4,
   backups,
   files,
   onTheme: (dark) => void SystemBars.setStyle({ style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light }),

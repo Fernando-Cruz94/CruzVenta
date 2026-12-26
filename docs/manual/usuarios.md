@@ -19,9 +19,9 @@ Un cajero siempre puede vender, cobrar, abrir el turno, anotar entradas y hacer 
 - crear y cambiar productos y precios;
 - mover y contar el inventario;
 - sacar dinero de la caja y cambiar moneda;
-- ver costos, ganancias y reportes. Sin este permiso, en **Inicio** solo ve cuántas ventas hubo, no el dinero.
+- ver costos y reportes, y anotar compras y gastos. Sin este permiso, en **Inicio** solo ve cuántas ventas hubo, no el dinero.
 
-Cancelar o devolver una venta, hacer un descuento y entrar a los ajustes siempre necesita al dueño.
+Cancelar o devolver una venta, hacer un descuento, quitar un cliente, exportar o importar en Excel y entrar a los ajustes siempre necesita al dueño.
 
 El cajero sí puede usar **Precio libre**, para no detener una venta. Queda anotado quién cobró cada venta.
 

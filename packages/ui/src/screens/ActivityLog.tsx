@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { formatScaled, getCurrency, RATE_DECIMALS, type Unit, type User } from "@cruzventa/core";
-import type { Activity } from "@cruzventa/db";
+import type { Activity, ExportKind } from "@cruzventa/db";
 import { useDates } from "../backup.ts";
 import { Modal, Segments, SelectField } from "../components.tsx";
 import { useApp } from "../context.tsx";
@@ -16,7 +16,7 @@ function useActivityText() {
   const money = useMoney();
   const quantity = useQuantity();
   return ({ kind, detail, number }: Activity): string => {
-    const { name, amount, from, to, currency } = detail;
+    const { name, amount, from, to, currency, created = 0, changed = 0, what } = detail;
     const show = (value: number | undefined) => (value === undefined || !currency ? "" : money.show(value, currency));
     if (kind === "rate_changed") {
       const rate = (value: number) => `${getCurrency(business.baseCurrency).symbol} ${formatScaled(value, RATE_DECIMALS, business.numberFormat, { minDecimals: 2 })}`;
@@ -25,7 +25,8 @@ function useActivityText() {
     const parts = kind === "product_price" ? [name, `${show(from)} → ${show(to)}`]
       : kind === "stock" ? [name, t(`move_${detail.move}` as MessageKey), detail.move === "adjust" || detail.move === "initial"
         ? t("activity_left", { amount: quantity.show(detail.quantity!, detail.unit as Unit) }) : quantity.show(detail.quantity!, detail.unit as Unit)]
-        : [number !== null && (kind.startsWith("shift") ? t("shift_number", { number }) : t("sale_number", { number })), name, show(amount)];
+        : kind === "import" ? [t("activity_import_detail", { created, changed })] : kind === "export" ? [t(`export_${what as ExportKind}`)]
+          : [number !== null && (kind.startsWith("shift") ? t("shift_number", { number }) : t("sale_number", { number })), name, show(amount)];
     return [t(`activity_${kind}`), ...parts].filter(Boolean).join(" · ");
   };
 }

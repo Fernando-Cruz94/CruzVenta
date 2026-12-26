@@ -18,6 +18,8 @@ export interface StockMovement {
   quantity: number;
   createdAt: string;
   saleNumber: number | null;
+  /** Of a purchase. */
+  supplier: string | null;
   by: string | null;
 }
 export interface StockCount {
@@ -51,11 +53,12 @@ export interface CountQuery {
   limit: number;
 }
 
-const MOVEMENTS = `SELECT m.id, m.product_id AS productId, p.name, p.unit, m.kind, m.reason, m.note, m.quantity, m.created_at AS createdAt, s.number AS saleNumber,
-  (SELECT u.name FROM activity a JOIN users u ON u.id = a.user_id WHERE a.subject_id = COALESCE(l.sale_id, m.id)
-    AND (l.id IS NULL OR (a.created_at = m.created_at AND a.kind <> 'discount')) LIMIT 1) AS by
+const MOVEMENTS = `SELECT m.id, m.product_id AS productId, p.name, p.unit, m.kind, m.reason, m.note, m.quantity, m.created_at AS createdAt, s.number AS saleNumber, w.name AS supplier,
+  (SELECT u.name FROM activity a JOIN users u ON u.id = a.user_id WHERE a.subject_id = COALESCE(l.sale_id, q.bill_id, m.id)
+    AND (COALESCE(l.id, q.id) IS NULL OR (a.created_at = m.created_at AND a.kind <> 'discount')) LIMIT 1) AS by
   FROM stock_movements m JOIN products p ON p.id = m.product_id
-  LEFT JOIN refund_lines r ON r.id = m.refund_line_id LEFT JOIN sale_lines l ON l.id = COALESCE(m.sale_line_id, r.sale_line_id) LEFT JOIN sales s ON s.id = l.sale_id`;
+  LEFT JOIN refund_lines r ON r.id = m.refund_line_id LEFT JOIN sale_lines l ON l.id = COALESCE(m.sale_line_id, r.sale_line_id) LEFT JOIN sales s ON s.id = l.sale_id
+  LEFT JOIN purchase_lines q ON q.id = m.purchase_line_id LEFT JOIN bills b ON b.id = q.bill_id LEFT JOIN suppliers w ON w.id = b.supplier_id`;
 
 /** Products of a count: the category it is for and, if asked, the ones without stock yet. What was counted never drops out. */
 const IN_COUNT = `FROM stock_counts c JOIN products p ON p.deleted_at IS NULL

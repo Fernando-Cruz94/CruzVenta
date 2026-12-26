@@ -1,5 +1,7 @@
 export * from "./currencies.ts";
+export * from "./look.ts";
 export * from "./models.ts";
+export * from "./templates.ts";
 export * from "./money.ts";
 export * from "./sale.ts";
 export * from "./payment.ts";
@@ -8,4 +10,9 @@ export * from "./text.ts";
 export * from "./cash.ts";
 export * from "./stock.ts";
 export * from "./access.ts";
+export * from "./bills.ts";
 export * from "./refund.ts";
+export * from "./customers.ts";
+export * from "./spreadsheet.ts";
+export { zip, type Bytes } from "./zip.ts";
+export * from "./productSheet.ts";

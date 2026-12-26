@@ -16,6 +16,10 @@ Lo demás es opcional:
 - **Existencias:** cuántas hay. Lo explica la página [Inventario](inventario.md).
 - **Impuesto:** aparece si agregaste alguno en Ajustes.
 
+## Agregar muchos a la vez
+
+Puedes traer tu lista desde Excel o cambiar muchos precios de una vez. Lo explica la página [Excel](excel.md).
+
 ## Vender lo mismo por caja y por unidad
 
 1. En el producto, toca **Nueva presentación**.
@@ -29,6 +33,8 @@ Todas descuentan de las mismas existencias: vender una caja de 24 descuenta 24 u
 ## Cuánto ganas
 
 Al escribir el costo y el precio aparece **"Ganas en cada uno"**. Es el precio, menos el impuesto, menos el costo. El porcentaje indica qué parte del precio sin impuesto te queda.
+
+El costo se actualiza solo cuando anotas una compra. **Comparar proveedores** muestra a quién se lo compraste y a qué precio.
 
 Si el costo es mayor que el precio, dice **"Pierdes en cada uno"** en rojo.
 

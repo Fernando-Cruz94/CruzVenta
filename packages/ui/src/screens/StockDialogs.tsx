@@ -5,7 +5,7 @@ import {
 } from "@cruzventa/core";
 import type { StockMovement } from "@cruzventa/db";
 import { useDates } from "../backup.ts";
-import { Modal, SelectField, TextField } from "../components.tsx";
+import { Icon, Modal, SelectField, TextField } from "../components.tsx";
 import { useApp } from "../context.tsx";
 import { focusFirstError, issueKey, useSaving } from "../form.ts";
 import type { MessageKey } from "../i18n/index.ts";
@@ -131,8 +131,8 @@ function MoveForm({ product, action, presentations, title, onClose, onSaved }: {
 
 export function useMoveName() {
   const { t } = useApp();
-  return ({ kind, reason, saleNumber }: StockMovement) => (kind === "sale" || kind === "refund" ? t(`move_${kind}`, { number: saleNumber ?? "" })
-    : kind === "waste" && reason ? `${t("move_waste")} · ${t(`waste_${reason}`)}` : t(`move_${kind}` as MessageKey));
+  return ({ kind, reason, saleNumber, supplier }: StockMovement) => (kind === "sale" || kind === "refund" ? t(`move_${kind}`, { number: saleNumber ?? "" })
+    : kind === "purchase" && supplier ? `${t("move_purchase")} · ${supplier}` : kind === "waste" && reason ? `${t("move_waste")} · ${t(`waste_${reason}`)}` : t(`move_${kind}` as MessageKey));
 }
 
 const PAGE = 20;
@@ -201,8 +201,8 @@ export function StockDialog({ product: initial, onClose, onChanged }: { product:
 }
 
 /** Finds the product a movement is for, by name, by code or with the camera. */
-export function ProductPicker({ title, onPick, onClose, onUnknown }: {
-  title: string; onPick(product: Product): void; onClose(): void; onUnknown(code: string): void;
+export function ProductPicker({ title, onPick, onClose, onUnknown, onCreate }: {
+  title: string; onPick(product: Product): void; onClose(): void; onUnknown(code: string): void; onCreate?(): void;
 }) {
   const { store, t } = useApp();
   const { text, list, failed, load, scroller, end, search } = useProductList();
@@ -231,7 +231,10 @@ export function ProductPicker({ title, onPick, onClose, onUnknown }: {
         {!failed && list && !list.items.length && <div className="empty"><p>{t(list.any ? "products_not_found" : "products_empty_title")}</p></div>}
         <div ref={end} />
       </div>
-      <div className="actions"><button type="button" className="button" onClick={onClose}>{t("cancel")}</button></div>
+      <div className="actions">
+        {onCreate && <button type="button" className="button" onClick={onCreate}><Icon name="plus" />{t("product_new")}</button>}
+        <button type="button" className="button" onClick={onClose}>{t(onCreate ? "close" : "cancel")}</button>
+      </div>
     </Modal>
   );
 }

@@ -298,3 +298,27 @@ progress { width: 100%; height: 10px; accent-color: var(--primary); }
 .report-row > span { min-width: 0; overflow-wrap: anywhere; }
 .report-row progress { grid-column: 1 / -1; height: 6px; }
 .report-row > small { grid-column: 1 / -1; font-size: 14px; }
+
+/* Purchases and expenses */
+.narrow > .amount-box { background: var(--card); }
+a[href^="tel:"] { color: inherit; font-weight: 600; display: inline-block; padding: 10px 0; }
+button.figure { text-align: left; color: inherit; }
+.figure b { overflow-wrap: anywhere; }
+.sale-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.amounts { text-align: right; flex: none; max-width: 55%; }
+
+/* Customers and Excel */
+.sale-info { justify-content: flex-start; flex: none; text-align: left; }
+.sale-info span { min-width: 0; }
+.sale-info b, .sale-info small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sale-info small { font-size: 14px; color: var(--muted); }
+.tab-name { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.note-text { overflow-wrap: anywhere; }
+
+/* Look of each business. The logo is always on white, like on paper, so it is seen in any theme. */
+.swatch.brand { background: var(--primary); }
+.logo { display: block; width: auto; height: auto; max-width: 100%; max-height: 96px; object-fit: contain; background: #ffffff; border-radius: var(--radius-small); }
+.nav-brand .logo { max-height: 72px; margin: 0 auto; }
+.lock-box .logo { margin: 0 auto 12px; }
+.logo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.start-list ul { margin: 6px 0; padding-left: 20px; }

@@ -7,6 +7,7 @@ import { issueKey, useSaving } from "../form.ts";
 import { CATALOGS, LANGUAGE_NAMES, type Language } from "../i18n/index.ts";
 import { BackupPanel } from "./Backup.tsx";
 import { BusinessForm } from "./BusinessForm.tsx";
+import { LookPanel, ModulesPanel } from "./LookPanel.tsx";
 import { UsersPanel } from "./Users.tsx";
 
 export function Settings() {
@@ -29,7 +30,7 @@ export function Settings() {
             <div className="actions start"><button type="button" className="button primary" onClick={() => void allow("settings").then(setApproved)}>{t("settings_owner_open")}</button></div>
           </section>
         )}
-        {isOpen && <><BusinessForm store={store} t={t} business={business} saving={saving} run={run} onDirty={setDirty}
+        {isOpen && <><BusinessForm store={store} t={t} language={language} business={business} saving={saving} run={run} onDirty={setDirty}
           confirmCurrency={(currency) => ask({
             title: t("currency_change_title", { currency: t(`currency_${currency}` as "currency_USD") }),
             body: t("currency_change_body"), yes: t("currency_change_yes"),
@@ -41,6 +42,8 @@ export function Settings() {
               <span>{t("prices_include_tax")}<br /><span className="muted">{t("prices_include_tax_hint")}</span></span>
             </label>
           )} />
+        <LookPanel />
+        <ModulesPanel />
         <Taxes />
         {can("users") && <UsersPanel />}
         <BackupPanel /></>}

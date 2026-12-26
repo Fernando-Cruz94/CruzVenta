@@ -137,6 +137,9 @@ function converter({ baseCurrency, secondCurrency, exchangeRate }: CashTerms) {
 export const inBase = (amount: Minor, currency: string, terms: CashTerms): Minor | null =>
   currency === terms.baseCurrency ? amount : convert(() => converter(terms)!.toBase(amount));
 
+/** What an amount of the main currency is worth in the second one. */
+export const baseToSecondNearest = (amount: Minor, terms: CashTerms): Minor | null => convert(() => converter(terms)!.toSecond(amount));
+
 /** The smallest payment in the second currency that covers an amount of the main one. */
 export function dueInSecond(due: Minor, terms: CashTerms): Minor | null {
   const rate = converter(terms);

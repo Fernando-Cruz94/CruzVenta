@@ -2,7 +2,9 @@
 
 ## La primera vez
 
-Al abrir CruzVenta por primera vez, escribe:
+Al abrir CruzVenta por primera vez puedes elegir el idioma, tu país y tu tipo de negocio, y se llenan solas la moneda y unas categorías. Es opcional y lo explica la página [Logo, color y partes del programa](personalizar.md).
+
+Después escribe:
 
 1. **Nombre del negocio.**
 2. **Moneda principal:** la moneda en la que escribes tus precios.
@@ -23,6 +25,8 @@ Entra a **Ajustes**, cambia lo que necesites y toca **Guardar**.
 - **El formato de los números** es opcional. Cámbialo solo si usas la coma para los centavos (1.234,50).
 
 ## El ticket
+
+Tu logo sale arriba del ticket. Se elige en **Logo y color**.
 
 El teléfono, la dirección y el **mensaje al final del ticket** son opcionales. Lo que escribas aparece en los tickets, también en los de ventas anteriores.
 

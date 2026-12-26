@@ -75,6 +75,10 @@ Toca **+**, arriba, para abrir otra venta. Cambia de una a otra tocando **Venta 
 
 **Descartar** quita una venta que todavía no se cobró.
 
+## Decir quién compra
+
+Toca **Cliente y nota** para elegir a un cliente o escribir algo que recordar de esa venta. Es opcional. Lo explica la página [Clientes](clientes.md).
+
 ## Dos monedas
 
 Al cobrar, elige en **Paga en** la moneda que te dan y en **Cambio en** la moneda en que devuelves. El cambio sale en tu moneda principal, salvo que elijas la otra.

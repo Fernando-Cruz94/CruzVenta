@@ -11,6 +11,7 @@ import type { Translate } from "../i18n/index.ts";
 import { useProductList } from "../productList.ts";
 import { useQuantity } from "../quantity.ts";
 import { CategoryBar } from "./CategoryBar.tsx";
+import { SaleInfoDialog } from "./CustomerDialogs.tsx";
 import { DiscountDialog } from "./DiscountDialog.tsx";
 import { takenBy, useOpenSales } from "./openSales.ts";
 import { Pay } from "./Pay.tsx";
@@ -21,12 +22,13 @@ import { ScanButton } from "./Scanner.tsx";
 import { FreePriceDialog, lineName, PresentationChoice, QuantityDialog, QuickProductDialog } from "./SellDialogs.tsx";
 import { useStockText } from "./StockDialogs.tsx";
 
-type Dialog = { kind: "free" } | { kind: "product"; code?: string } | { kind: "choose"; product: Product } | { kind: "quantity"; line: OpenLine } | { kind: "pay" } | { kind: "shift" } | { kind: "discount" };
+type Dialog = { kind: "free" } | { kind: "product"; code?: string } | { kind: "choose"; product: Product } | { kind: "quantity"; line: OpenLine } | { kind: "pay" } | { kind: "shift" } | { kind: "discount" } | { kind: "info" };
 
 export function Sell() {
-  const { store, business, shift, t, notify, ask, can, allow } = useApp();
+  const { store, business, shift, t, notify, ask, can, allow, uses } = useApp();
+  const hasStock = uses("stock");
   const { text, categoryId, list, failed, load, scroller, end, search, pickCategory } = useProductList();
-  const { sales, active, failed: salesFailed, load: loadSales, addProduct, addFree, setQuantity, setDiscount, pick, start, drop } = useOpenSales();
+  const { sales, active, failed: salesFailed, load: loadSales, addProduct, addFree, setQuantity, setDiscount, setInfo, pick, start, drop } = useOpenSales();
   const [catalog, setCatalog] = useState<{ categories: Category[]; taxes: Tax[] } | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   /** Small screens show the sale over the products. */
@@ -47,9 +49,9 @@ export function Sell() {
       return true;
     }
     const lines = addProduct(product, taxes.get(product.taxId ?? ""), presentation ?? null);
-    if (lines && product.stock !== null && takenBy(lines, product.id) > product.stock) notify("stock_short_added");
+    if (lines && hasStock && product.stock !== null && takenBy(lines, product.id) > product.stock) notify("stock_short_added");
     return lines !== null;
-  }, [addProduct, taxes, notify]);
+  }, [addProduct, taxes, notify, hasStock]);
   const pickTile = useCallback((product: Product) => void add(product), [add]);
   const newProduct = async (code?: string) => { if (await allow("products")) setDialog({ kind: "product", code }); };
   async function scanned(code: string) {
@@ -69,9 +71,9 @@ export function Sell() {
   const [levels, setLevels] = useState<Map<string, number>>(new Map());
   useEffect(() => {
     let current = true;
-    store.stock.levels(wanted ? wanted.split(" ") : []).then((found) => { if (current) setLevels(found); }, console.error);
+    store.stock.levels(wanted && hasStock ? wanted.split(" ") : []).then((found) => { if (current) setLevels(found); }, console.error);
     return () => { current = false; };
-  }, [store, wanted, list]);
+  }, [store, wanted, list, hasStock]);
 
   /** Enter adds the product with that exact code, or the only one found. */
   async function onEnter(event: KeyboardEvent<HTMLInputElement>) {
@@ -120,7 +122,7 @@ export function Sell() {
         <div className="tabs">
           {sales.map((sale) => (
             <button key={sale.id} type="button" className="button" aria-pressed={sale.id === active.id} onClick={() => pick(sale.id)}>
-              {t("sale_tab", { slot: sale.slot })}
+              {t("sale_tab", { slot: sale.slot })}{sale.customer && <span className="tab-name">{sale.customer.name}</span>}
             </button>
           ))}
           <button type="button" className="button icon-only" aria-label={t("sale_open_another")} onClick={start}><Icon name="plus" /></button>
@@ -156,10 +158,13 @@ export function Sell() {
         <div className="row">
           <h2>{t("sale_tab", { slot: active.slot })}</h2>
           <div className="row">
-            {(active.lines.length > 0 || sales.length > 1) && <button type="button" className="button" onClick={() => void discard()}>{t("sale_discard")}</button>}
+            {(active.lines.length > 0 || sales.length > 1 || active.customer || active.note) && <button type="button" className="button" onClick={() => void discard()}>{t("sale_discard")}</button>}
             <button type="button" className="button icon-only ticket-close" aria-label={t("close")} onClick={() => setTicketOpen(false)}><Icon name="close" /></button>
           </div>
         </div>
+        {(uses("customers") || active.customer || active.note) && <button type="button" className="button sale-info" onClick={() => setDialog({ kind: "info" })}>
+          <Icon name="user" /><span>{active.customer || active.note ? <>{active.customer && <b>{active.customer.name}</b>}{active.note && <small>{active.note}</small>}</> : t("sale_info")}</span>
+        </button>}
         <Lines lines={active.lines} levels={levels} saleId={active.id} business={business} t={t} onQuantity={setQuantity} onType={(line) => setDialog({ kind: "quantity", line })} />
         {off > 0 && (
           <div className="row ticket-discount">
@@ -198,6 +203,7 @@ export function Sell() {
       {dialog?.kind === "discount" && (
         <DiscountDialog gross={gross} onClose={() => setDialog(null)} onSave={async (discount) => { await setDiscount(active.id, discount); setDialog(null); }} />
       )}
+      {dialog?.kind === "info" && <SaleInfoDialog sale={active} onClose={() => setDialog(null)} onSave={async (customer, note) => { await setInfo(active.id, customer, note); setDialog(null); }} />}
       {dialog?.kind === "shift" && <OpenShiftDialog intro={t("shift_open_first")} onClose={() => setDialog(null)} onOpened={() => setDialog({ kind: "pay" })} />}
       {dialog?.kind === "pay" && (
         <Pay sale={active} total={total} onClose={() => setDialog(null)} onChanged={() => { setDialog(null); void loadSales(); void load(); }}
@@ -212,12 +218,13 @@ const Tile = memo(function Tile({ product, color, onAdd, business }: {
   product: Product; color: CategoryColor | undefined; onAdd(product: Product): void; business: Business;
 }) {
   const stockText = useStockText();
+  const { uses } = useApp();
   return (
     <button type="button" className="tile" onClick={() => onAdd(product)}>
       <ProductPhoto size="tile" product={product} color={color} name={product.name} />
       <span className="tile-text">
         <span>{product.name}</span>
-        {product.stock !== null && <small className={product.stock > 0 ? "tile-stock" : "tile-stock loss"}>{stockText(product.stock, product.unit)}</small>}
+        {uses("stock") && product.stock !== null && <small className={product.stock > 0 ? "tile-stock" : "tile-stock loss"}>{stockText(product.stock, product.unit)}</small>}
         <b>{formatMoney(product.price, business.baseCurrency, business.numberFormat, business.secondCurrency)}</b>
       </span>
     </button>

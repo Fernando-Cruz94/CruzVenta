@@ -93,6 +93,9 @@ async function removeOld(): Promise<void> {
 }
 
 export async function openDatabase(): Promise<SqlDriver> {
+  // Trying again starts from the beginning.
+  if (current) await sqlite.closeConnection(NAME, false).catch(() => undefined);
+  current = null;
   // After a reload the native side may still hold the old connection.
   await sqlite.checkConnectionsConsistency().catch(() => undefined);
   // Left behind when the app ended halfway through a copy.

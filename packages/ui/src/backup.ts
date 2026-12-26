@@ -5,7 +5,8 @@ import type { Language } from "./i18n/index.ts";
 
 export function datesIn(language: Language) {
   const full = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
-  return { dateTime: (iso: string) => full.format(new Date(iso)) };
+  const day = new Intl.DateTimeFormat(language, { dateStyle: "medium" });
+  return { dateTime: (iso: string) => full.format(new Date(iso)), day: (date: Date) => day.format(date) };
 }
 export function useDates() {
   const { language } = useApp();

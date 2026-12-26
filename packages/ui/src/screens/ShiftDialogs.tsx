@@ -86,7 +86,7 @@ export function OpenShiftDialog({ intro, onClose, onOpened }: { intro?: string; 
 export const reasonKey = (kind: MovementKind, reason: MovementReason): MessageKey =>
   reason === "exchange" ? "movement_exchange" : (`reason_${kind}_${reason}` as "reason_in_other");
 
-export function MovementDialog({ kind, onClose, onSaved }: { kind: MovementKind; onClose(): void; onSaved(): void }) {
+export function MovementDialog({ kind, onClose, onSaved, onExpense }: { kind: MovementKind; onClose(): void; onSaved(): void; onExpense?: () => void }) {
   const { store, business, t, notify } = useApp();
   const { saving, run } = useSaving();
   const money = useMoney();
@@ -114,8 +114,8 @@ export function MovementDialog({ kind, onClose, onSaved }: { kind: MovementKind;
         )}
         <TextField label={t("amount")} data-start inputMode="decimal" value={text} onText={setText}
           error={issues.amount && t(issueKey(issues.amount), { example: money.example(currency) })} />
-        <SelectField label={t("reason")} value={reason} onText={(value) => setReason(value as MovementReason)}
-          options={MOVEMENT_REASONS[kind].map((value) => ({ value, label: t(reasonKey(kind, value)) }))} />
+        <SelectField label={t("reason")} value={reason} onText={(value) => (value === "expense" ? onExpense?.() : setReason(value as MovementReason))} note={reason === "supplier" && onExpense ? t("reason_supplier_hint") : undefined}
+          options={[...MOVEMENT_REASONS[kind], ...(kind === "out" && onExpense ? ["expense" as const] : [])].map((value) => ({ value, label: t(reasonKey(kind, value)) }))} />
         <TextField label={t("note")} aside={reason === "other" ? undefined : t("optional")} maxLength={200} value={note} onText={setNote} error={issues.note && t(issueKey(issues.note))} />
         <div className="actions">
           <button type="button" className="button" onClick={onClose}>{t("cancel")}</button>

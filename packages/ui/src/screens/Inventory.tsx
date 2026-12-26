@@ -16,7 +16,7 @@ type Dialog =
 
 /** What came in, what went out without being sold, what is running out, and the counts. */
 export function Inventory() {
-  const { store, t, allow } = useApp();
+  const { store, t, allow, go, uses } = useApp();
   const { dateTime } = useDates();
   const quantity = useQuantity();
   const stockText = useStockText();
@@ -63,6 +63,7 @@ export function Inventory() {
         <section className="panel stack">
           <button type="button" className="button primary large" onClick={() => start(() => setDialog({ kind: "pick", action: "received" }))}>{t("stock_received")}</button>
           <div className="cash-actions">
+            {uses("bills") && <button type="button" className="button" onClick={() => go("bills", "buy")}>{t("purchase_write")}</button>}
             <button type="button" className="button" onClick={() => start(() => setDialog({ kind: "pick", action: "house" }))}>{t("stock_house")}</button>
             <button type="button" className="button" onClick={() => start(() => setDialog({ kind: "pick", action: "waste" }))}>{t("stock_waste")}</button>
             {!data.count && <button type="button" className="button" onClick={() => start(() => setDialog({ kind: "count" }))}>{t("count_start")}</button>}

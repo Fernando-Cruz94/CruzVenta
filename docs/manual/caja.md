@@ -15,9 +15,11 @@ Si ya hiciste un corte antes, un botón te deja usar lo que contaste esa vez.
 Anota aquí el dinero que entra o sale de la caja **sin ser una venta**.
 
 - **Entrada:** cambio para la caja o dinero del dueño.
-- **Salida:** pago a un proveedor, retiro del dueño o un gasto de la tienda.
+- **Salida:** pago a un proveedor, retiro del dueño o un gasto de la tienda. El gasto pide en qué se gastó y se resta de la ganancia real.
 
-Elige el motivo y escribe la cantidad. Si eliges **Otro**, escribe para qué fue. Un movimiento guardado no se borra: si te equivocas, anota el contrario.
+Si le pagas a un proveedor por mercancía o por una deuda, anótalo mejor en [Compras y gastos](compras.md): resta de la caja, sube el inventario y baja lo que debes.
+
+Elige el motivo y escribe la cantidad. Si eliges **Otro**, escribe para qué fue. Un movimiento guardado no se borra: si te equivocas, anota el contrario. Un gasto se cancela en **Compras y gastos**.
 
 ## Cambiar moneda
 

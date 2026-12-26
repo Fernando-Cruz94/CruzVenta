@@ -12,7 +12,7 @@ import { ScanButton } from "./Scanner.tsx";
 import { useStockText } from "./StockDialogs.tsx";
 
 export function Products() {
-  const { store, business, t, notify, confirmLeave, can, allow } = useApp();
+  const { store, business, t, notify, confirmLeave, can, allow, go, uses } = useApp();
   const showsCost = can("costs");
   const { text, categoryId, list, failed, load, scroller, end, search, pickCategory } = useProductList();
   const [categories, setCategories] = useState<Category[]>([]);
@@ -78,7 +78,7 @@ export function Products() {
           {!failed && list && !list.items.length && (
             list.any
               ? <div className="empty"><p>{t("products_not_found")}</p></div>
-              : <div className="empty"><h2>{t("products_empty_title")}</h2><p className="muted">{t("products_empty_body")}</p></div>
+              : <div className="empty"><h2>{t("products_empty_title")}</h2><p className="muted">{t("products_empty_body")}</p>{uses("excel") && <button type="button" className="button" onClick={() => go("excel", "import")}>{t("import_from_excel")}</button>}</div>
           )}
           <div ref={end} />
         </div>
@@ -102,11 +102,12 @@ const ProductRow = memo(function ProductRow({ product, category, taxRate, select
 }) {
   const money = (amount: number) => formatMoney(amount, business.baseCurrency, business.numberFormat, business.secondCurrency);
   const stockText = useStockText();
+  const { uses } = useApp();
   const profit = showsCost && product.cost ? unitProfit(product.price, product.cost, taxRate, business.pricesIncludeTax).amount : null;
   return (
     <button type="button" className="product-row" aria-current={selected || undefined} onClick={() => void onOpen(product)}>
       <ProductPhoto size="small" product={product} color={category?.color} name={product.name} />
-      <span><strong>{product.name}</strong><small>{[category?.name ?? t("category_none"), product.code, product.stock !== null && stockText(product.stock, product.unit)].filter(Boolean).join(" · ")}</small></span>
+      <span><strong>{product.name}</strong><small>{[category?.name ?? t("category_none"), product.code, uses("stock") && product.stock !== null && stockText(product.stock, product.unit)].filter(Boolean).join(" · ")}</small></span>
       <span className="numbers">
         <b>{money(product.price)}</b>
         {profit !== null && (

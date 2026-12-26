@@ -71,8 +71,8 @@ export function ApprovalDialog({ store, t, action, onDone }: { store: Store; t: 
 }
 
 /** Covers everything until somebody writes a PIN. */
-export function LockScreen({ store, t, businessName, last, onEnter }: {
-  store: Store; t: Translate; businessName: string; last: string | null; onEnter(user: User): void;
+export function LockScreen({ store, t, businessName, logo, last, onEnter }: {
+  store: Store; t: Translate; businessName: string; logo: string | null; last: string | null; onEnter(user: User): void;
 }) {
   const [users, setUsers] = useState<User[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -90,7 +90,7 @@ export function LockScreen({ store, t, businessName, last, onEnter }: {
   return (
     <main className="lock">
       <div className="stack lock-box">
-        <div><h1>{businessName}</h1><p className="muted">{t(picked ? "lock_pin" : "lock_who")}</p></div>
+        <div>{logo && <img className="logo" src={logo} alt="" />}<h1>{businessName}</h1><p className="muted">{t(picked ? "lock_pin" : "lock_who")}</p></div>
         {failed && <div className="empty"><p>{t("error_load")}</p><button type="button" className="button" onClick={load}>{t("retry")}</button></div>}
         {users && (
           <div className="lock-users">

@@ -1,13 +1,16 @@
 import { Activity, Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isShiftForgotten, type Action, type Business, type User } from "@cruzventa/core";
 import { BACKUP_AT, SchemaError, Store, type Shift } from "@cruzventa/db";
-import { Icon, Modal } from "./components.tsx";
+import { Icon, Modal, Segments } from "./components.tsx";
 import { AppProvider, goBack, STILL_HERE, type AppState, type Question, type Screen, type Theme } from "./context.tsx";
-import { isLanguage, translator, type Language, type MessageKey, type Translate } from "./i18n/index.ts";
+import { CATALOGS, isLanguage, LANGUAGE_NAMES, translator, type Language, type MessageKey, type Translate } from "./i18n/index.ts";
 import type { Platform } from "./platform.ts";
+import { Bills } from "./screens/Bills.tsx";
 import { BusinessForm } from "./screens/BusinessForm.tsx";
 import { Restore } from "./screens/Backup.tsx";
 import { Cash } from "./screens/Cash.tsx";
+import { Customers } from "./screens/Customers.tsx";
+import { Excel } from "./screens/Excel.tsx";
 import { Home } from "./screens/Home.tsx";
 import { Inventory } from "./screens/Inventory.tsx";
 import { ApprovalDialog, LockScreen } from "./screens/Pin.tsx";
@@ -20,6 +23,7 @@ import { Settings } from "./screens/Settings.tsx";
 interface Loaded {
   store: Store;
   business: Business | null;
+  logo: string | null;
   shift: Shift | null;
   language: Language;
   theme: Theme;
@@ -27,12 +31,25 @@ interface Loaded {
 
 const isTheme = (value: string | null): value is Theme => value === "system" || value === "light" || value === "dark";
 
+/** Every step of opening is complete or never happened, so trying again is safe. */
+async function openStore(platform: Platform, tries: number): Promise<Store> {
+  try {
+    return await Store.open(await platform.openDatabase());
+  } catch (error) {
+    // Waiting does not change data from a newer version.
+    if (tries <= 1 || error instanceof SchemaError) throw error;
+    console.warn(error);
+    await new Promise((done) => setTimeout(done, 1000));
+    return openStore(platform, tries - 1);
+  }
+}
+
 async function load(platform: Platform): Promise<Loaded> {
-  const store = await Store.open(await platform.openDatabase());
-  const [business, shift, language, theme] = await Promise.all([
-    store.getBusiness(), store.cash.current(), store.getPreference("language"), store.getPreference("theme"),
+  const store = await openStore(platform, platform.openTries ?? 1);
+  const [business, logo, shift, language, theme] = await Promise.all([
+    store.getBusiness(), store.getLogo(), store.cash.current(), store.getPreference("language"), store.getPreference("theme"),
   ]);
-  return { store, business, shift, language: isLanguage(language) ? language : "es", theme: isTheme(theme) ? theme : "system" };
+  return { store, business, logo, shift, language: isLanguage(language) ? language : "es", theme: isTheme(theme) ? theme : "system" };
 }
 
 export function App({ platform }: { platform: Platform }) {
@@ -61,21 +78,26 @@ export function App({ platform }: { platform: Platform }) {
 /** Draws a message over any open dialog, not behind it. */
 const showAbove = (element: HTMLElement | null) => element?.showPopover();
 
-/** Reports are opened from the start screen, so the menu fits on small screens. */
-const SCREENS: Array<{ id: Exclude<Screen, "reports">; label: MessageKey }> = [
+/** These are opened from the start screen, so the menu fits on small screens. */
+const FROM_HOME = ["reports", "bills", "customers", "excel"] as const;
+type FromHome = (typeof FROM_HOME)[number];
+const isFromHome = (screen: Screen): screen is FromHome => (FROM_HOME as readonly string[]).includes(screen);
+const SCREENS: Array<{ id: Exclude<Screen, FromHome>; label: MessageKey }> = [
   { id: "sell", label: "nav_sell" }, { id: "home", label: "nav_home" }, { id: "products", label: "nav_products" }, { id: "stock", label: "nav_stock" }, { id: "cash", label: "nav_cash" },
   { id: "sales", label: "nav_sales" }, { id: "settings", label: "nav_settings" },
 ];
-const VIEWS: Record<Screen, () => ReactNode> = { home: Home, reports: Reports, sell: Sell, products: Products, stock: Inventory, cash: Cash, sales: Sales, settings: Settings };
+const VIEWS: Record<Screen, () => ReactNode> = { home: Home, reports: Reports, bills: Bills, customers: Customers, excel: Excel, sell: Sell, products: Products, stock: Inventory, cash: Cash, sales: Sales, settings: Settings };
 
 function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
   const { store } = loaded;
   const [business, setBusiness] = useState(loaded.business);
+  const [logo, setLogo] = useState(loaded.logo);
   const [shift, setShift] = useState(loaded.shift);
   const [now, setNow] = useState(() => new Date());
   const [language, setLanguage] = useState(loaded.language);
   const [theme, setTheme] = useState(loaded.theme);
   const [screen, setScreen] = useState<Screen>("sell");
+  const [view, setView] = useState<string | null>(null);
   const [toast, setToast] = useState<{ key: MessageKey; isError: boolean; id: number } | null>(null);
   const [question, setQuestion] = useState<(Question & { answer(yes: boolean): void }) | null>(null);
   const [setupSaving, setSetupSaving] = useState(false);
@@ -95,6 +117,8 @@ function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
   }, [toast]);
 
   useEffect(() => { document.documentElement.lang = language; }, [language]);
+  const brand = business?.color ?? "navy";
+  useEffect(() => { document.documentElement.dataset.brand = brand; }, [brand]);
   useEffect(() => {
     const system = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
@@ -122,9 +146,10 @@ function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
     store.setPreference(key, value).catch((error: unknown) => { console.error(error); notify("error_save", true); });
   }, [store, notify]);
 
-  const go = useCallback(async (next: Screen) => {
+  const go = useCallback(async (next: Screen, part?: string) => {
     if (!(await confirmLeave())) return;
     store.access.forget();
+    setView(part ?? null);
     setScreen(next);
   }, [confirmLeave, store]);
 
@@ -234,11 +259,11 @@ function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
 
   // Kept stable, so a message on screen does not redraw long lists.
   const app = useMemo<AppState | null>(() => business && {
-    store, platform, business, setBusiness, shift, setShift, shiftForgotten, backUp,
-    pinOn, user, refreshAccess, lock, can: (action) => store.access.can(action), allow, go: (next) => void go(next), t, notify, ask, setDirty, confirmLeave, language, theme,
+    store, platform, business, setBusiness, logo, setLogo, uses: (module) => !business.modulesOff.includes(module), shift, setShift, shiftForgotten, backUp,
+    pinOn, user, refreshAccess, lock, can: (action) => store.access.can(action), allow, go: (next, part) => void go(next, part), view, t, notify, ask, setDirty, confirmLeave, language, theme,
     setLanguage: (value) => { setLanguage(value); remember("language", value); },
     setTheme: (value) => { setTheme(value); remember("theme", value); },
-  }, [store, platform, business, shift, shiftForgotten, backUp, pinOn, user, refreshAccess, lock, allow, go, t, notify, ask, setDirty, confirmLeave, language, theme, remember]);
+  }, [store, platform, business, logo, shift, shiftForgotten, backUp, pinOn, user, refreshAccess, lock, allow, go, view, t, notify, ask, setDirty, confirmLeave, language, theme, remember]);
 
   if (!app) {
     const run = async (action: () => Promise<void>) => {
@@ -253,7 +278,9 @@ function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
             <div className="stack narrow">
               <h1>{t("setup_title")}</h1>
               <p className="muted">{t("setup_body")}</p>
-              <BusinessForm store={store} t={t} business={null} saving={setupSaving} run={run} onSaved={setBusiness} />
+              <Segments label={t("language")} value={language} onPick={(value) => { setLanguage(value); remember("language", value); }}
+                options={(Object.keys(CATALOGS) as Language[]).map((value) => ({ value, label: LANGUAGE_NAMES[value] }))} />
+              <BusinessForm store={store} t={t} language={language} business={null} saving={setupSaving} run={run} onSaved={setBusiness} />
               <Restore platform={platform} t={t} language={language} label={t("restore_have")} />
             </div>
           </div>
@@ -271,9 +298,9 @@ function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
       <div className={pinOn ? "shell people" : "shell"}>
         {pinOn && <WhoButton strip name={user?.name} label={t("user_switch")} onPick={lock} />}
         <nav className="nav" aria-label={t("nav_main")}>
-          <span className="nav-brand">{t("app_name")}</span>
-          {SCREENS.map(({ id, label }) => (
-            <button key={id} type="button" aria-current={(screen === "reports" ? "home" : screen) === id ? "page" : undefined} onClick={() => { if (id !== screen) void go(id); }}><Icon name={id} />{t(label)}</button>
+          <span className="nav-brand">{logo ? <img className="logo" src={logo} alt={app.business.name} /> : t("app_name")}</span>
+          {SCREENS.filter(({ id }) => id !== "stock" || app.uses("stock")).map(({ id, label }) => (
+            <button key={id} type="button" aria-current={(isFromHome(screen) ? "home" : screen) === id ? "page" : undefined} onClick={() => { if (id !== screen) void go(id); }}><Icon name={id} />{t(label)}</button>
           ))}
           {pinOn && <WhoButton name={user?.name} label={t("user_switch")} onPick={lock} />}
         </nav>
@@ -283,7 +310,7 @@ function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
       </div>
       </Activity>
       )}
-      {locked && <LockScreen store={store} t={t} businessName={app.business.name} last={session.owner} onEnter={enter} />}
+      {locked && <LockScreen store={store} t={t} businessName={app.business.name} logo={logo} last={session.owner} onEnter={enter} />}
       {messages}
     </AppProvider>
   );

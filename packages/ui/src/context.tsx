@@ -1,12 +1,12 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
-import type { Action, Business, User } from "@cruzventa/core";
+import type { Action, Business, Module, User } from "@cruzventa/core";
 import type { Shift, Store } from "@cruzventa/db";
 import type { Language, MessageKey, Translate } from "./i18n/index.ts";
 import type { Platform } from "./platform.ts";
 
 export type Theme = "system" | "light" | "dark";
 
-export type Screen = "home" | "reports" | "sell" | "products" | "stock" | "cash" | "sales" | "settings";
+export type Screen = "home" | "reports" | "bills" | "customers" | "excel" | "sell" | "products" | "stock" | "cash" | "sales" | "settings";
 
 export interface Question {
   title: string;
@@ -21,6 +21,10 @@ export interface AppState {
   platform: Platform;
   business: Business;
   setBusiness(business: Business): void;
+  logo: string | null;
+  setLogo(logo: string | null): void;
+  /** Whether this business uses that part of the program. */
+  uses(module: Module): boolean;
   /** The open shift. Without one nothing can be charged. */
   shift: Shift | null;
   setShift(shift: Shift | null): void;
@@ -36,7 +40,9 @@ export interface AppState {
   can(action: Action): boolean;
   /** Asks an owner for the PIN when the person cannot do it alone. */
   allow(action: Action): Promise<boolean>;
-  go(screen: Screen): void;
+  /** With `view`, opens that part of the screen. */
+  go(screen: Screen, view?: string): void;
+  view: string | null;
   /** Makes an automatic copy without stopping anything; a failure is shown by itself. */
   backUp(reason: "daily" | "shift"): Promise<void>;
   language: Language;

@@ -1,3 +1,4 @@
+import type { BrandColor, Module } from "./look.ts";
 import type { Minor, NumberFormat } from "./money.ts";
 import { findCurrency } from "./currencies.ts";
 import { MAX_MINOR, RATE_SCALE, TAX_SCALE } from "./money.ts";
@@ -21,6 +22,9 @@ export interface BusinessInput {
 }
 export interface Business extends BusinessInput {
   ticketMessage: string;
+  color: BrandColor;
+  /** The parts of the program that are hidden. */
+  modulesOff: Module[];
   id: string;
   updatedAt: string;
 }

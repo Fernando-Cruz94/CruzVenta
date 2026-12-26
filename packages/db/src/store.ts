@@ -1,16 +1,20 @@
 import {
   checkBusiness, checkCategory, checkProduct, checkTax, cleanText, codeVariants, getCurrency, MAX_MINOR, searchText,
-  type Business, type BusinessInput, type Category, type CategoryColor, type CategoryInput,
-  type NumberFormat, type Presentation, type PresentationInput, type Product, type ProductInput, type Tax, type TaxInput,
+  BRAND_COLORS, MODULES, readBrandColor, readModules, type BrandColor, type Business, type BusinessInput, type Category, type CategoryColor, type CategoryInput,
+  type Module, type NumberFormat, type Presentation, type PresentationInput, type Product, type ProductInput, type Tax, type TaxInput,
 } from "@cruzventa/core";
 import { Access } from "./access.ts";
+import { Bills } from "./bills.ts";
 import { Cash } from "./cash.ts";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
+import { Customers } from "./customers.ts";
 import { StoreError } from "./errors.ts";
+import { Exports } from "./exports.ts";
+import { ProductImport } from "./imports.ts";
 import { Refunds } from "./refunds.ts";
 import { Reports } from "./reports.ts";
 import { Sales } from "./sales.ts";
-import { forgetCounted, moveStock, startTracking, stockOf } from "./rows.ts";
+import { escapeLike, forgetCounted, insertRow, moveStock, startTracking, stockOf } from "./rows.ts";
 import { migrate } from "./schema.ts";
 import { Stock } from "./stock.ts";
 
@@ -26,6 +30,20 @@ export interface ProductQuery {
 /** A new photo, `null` to remove it, or `undefined` to leave it as it is. */
 export type PhotoChange = string | null | undefined;
 
+/** How the program looks in this business. What is left out stays as it was. */
+export interface LookChange {
+  logo?: PhotoChange;
+  color?: BrandColor;
+  modulesOff?: readonly Module[];
+}
+/** What a new business begins with, from a template. */
+export interface Start {
+  taxes: readonly TaxInput[];
+  categories: readonly CategoryInput[];
+  modulesOff: readonly Module[];
+}
+const MAX_LOGO = 500_000;
+
 /** What a code belongs to: a product, or one of its presentations. */
 export interface Found {
   product: Product;
@@ -40,13 +58,15 @@ const PRODUCT_COLUMNS = `p.id, p.name, p.code, p.category_id AS categoryId, p.ta
 const PRESENTATION_COLUMNS = `id, name, units, price, code FROM product_presentations`;
 const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
 
-const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&");
-
 export class Store {
   readonly access: Access;
   readonly refunds: Refunds;
   readonly reports: Reports;
   readonly sales: Sales;
+  readonly bills: Bills;
+  readonly customers: Customers;
+  readonly exports: Exports;
+  readonly products: ProductImport;
   readonly cash: Cash;
   readonly stock: Stock;
   private readonly driver: SqlDriver;
@@ -59,6 +79,10 @@ export class Store {
     this.sales = new Sales(driver, deviceId, this.access, () => this.getBusiness());
     this.refunds = new Refunds(driver, deviceId, this.access, () => this.getBusiness(), (id) => this.sales.get(id));
     this.reports = new Reports(driver, this.access);
+    this.bills = new Bills(driver, deviceId, this.access, () => this.getBusiness());
+    this.customers = new Customers(driver, deviceId, this.access);
+    this.exports = new Exports(driver, this.access);
+    this.products = new ProductImport(driver, deviceId, this.access, () => this.getBusiness());
     this.cash = new Cash(driver, deviceId, this.access);
     this.stock = new Stock(driver, deviceId, this.access, (text) => this.textFilter(text));
   }
@@ -90,23 +114,47 @@ export class Store {
   // Business
 
   async getBusiness(): Promise<Business | null> {
-    const rows = await this.driver.all<Omit<Business, "pricesIncludeTax"> & { pricesIncludeTax: number; numberFormat: NumberFormat }>(
+    const rows = await this.driver.all<Omit<Business, "pricesIncludeTax" | "color" | "modulesOff"> & { pricesIncludeTax: number; numberFormat: NumberFormat; color: string; modulesOff: string }>(
       `SELECT id, name, phone, address, base_currency AS baseCurrency, second_currency AS secondCurrency,
         exchange_rate AS exchangeRate, number_format AS numberFormat, prices_include_tax AS pricesIncludeTax,
-        cash_rounding AS cashRounding, ticket_message AS ticketMessage,
+        cash_rounding AS cashRounding, ticket_message AS ticketMessage, color, modules_off AS modulesOff,
         updated_at AS updatedAt FROM business WHERE deleted_at IS NULL LIMIT 1`,
     );
     const row = rows[0];
-    return row ? { ...row, pricesIncludeTax: row.pricesIncludeTax === 1 } : null;
+    return row ? { ...row, pricesIncludeTax: row.pricesIncludeTax === 1, color: readBrandColor(row.color), modulesOff: readModules(row.modulesOff) } : null;
+  }
+
+  /** Apart from the rest: it is big, and the business is read with every sale. */
+  async getLogo(): Promise<string | null> {
+    return (await this.driver.all<{ logo: string | null }>(`SELECT logo FROM business WHERE deleted_at IS NULL LIMIT 1`))[0]?.logo ?? null;
+  }
+
+  async saveLook({ logo, color, modulesOff }: LookChange): Promise<Business> {
+    const by = this.access.need("settings");
+    if ((logo && (!logo.startsWith("data:image/") || logo.length > MAX_LOGO)) || (color && !BRAND_COLORS.includes(color)) || modulesOff?.some((one) => !MODULES.includes(one))) throw new StoreError("invalid");
+    const business = await this.getBusiness();
+    if (!business) throw new StoreError("not_found");
+    const changes = Object.entries({ logo, color, modules_off: modulesOff && [...new Set(modulesOff)].join(" ") }).filter(([, value]) => value !== undefined) as Array<[string, SqlValue]>;
+    if (!changes.length) return business;
+    await this.driver.batch([
+      {
+        sql: `UPDATE business SET ${changes.map(([column]) => `${column} = ?`).join(", ")}, updated_at = ?, device_id = ? WHERE id = ?`,
+        params: [...changes.map(([, value]) => value), this.now(), this.deviceId, business.id],
+      },
+      this.access.log("settings_changed", null, {}, by),
+    ]);
+    return (await this.getBusiness())!;
   }
 
   /**
    * With products already priced, a new main currency needs `keepPriceNumbers`: 18.00 stays 18.00
    * in the new currency. Without it nothing is saved, so the caller can ask first.
+   * `start` is only for a new business: it is born complete, with its taxes and categories, or not at all.
    */
-  async saveBusiness(input: BusinessInput, options: { keepPriceNumbers?: boolean } = {}): Promise<Business> {
+  async saveBusiness(input: BusinessInput, options: { keepPriceNumbers?: boolean; start?: Start } = {}): Promise<Business> {
     const by = this.access.need("settings");
-    if (Object.keys(checkBusiness(input)).length) throw new StoreError("invalid");
+    const { start } = options;
+    if (Object.keys(checkBusiness(input)).length || start?.taxes.some((one) => Object.keys(checkTax(one)).length) || start?.categories.some((one) => Object.keys(checkCategory(one)).length)) throw new StoreError("invalid");
     const current = await this.getBusiness();
     let repricing: Statement[] = [];
     if (current && current.baseCurrency !== input.baseCurrency) {
@@ -128,11 +176,16 @@ export class Store {
           }
         : {
             sql: `INSERT INTO business (name, phone, address, base_currency, second_currency, exchange_rate,
-              number_format, prices_include_tax, cash_rounding, ticket_message, id, created_at, updated_at, device_id)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            params: [...values, crypto.randomUUID(), now, now, this.deviceId],
+              number_format, prices_include_tax, cash_rounding, ticket_message, modules_off, id, created_at, updated_at, device_id)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            params: [...values, start?.modulesOff.join(" ") ?? "", crypto.randomUUID(), now, now, this.deviceId],
           },
       ...repricing,
+      ...(!current && start ? [
+        ...start.taxes.map((tax) => insertRow("taxes", { id: crypto.randomUUID(), name: cleanText(tax.name), rate: tax.rate }, now, this.deviceId)),
+        // One after another, so they stay in the order of the template.
+        ...start.categories.map((one, n) => insertRow("categories", { id: crypto.randomUUID(), name: cleanText(one.name), color: one.color }, new Date(Date.parse(now) + n).toISOString(), this.deviceId)),
+      ] : []),
       ...(!current ? [] : [current.exchangeRate !== input.exchangeRate && input.secondCurrency !== null
         ? this.access.log("rate_changed", null, { from: current.exchangeRate ?? 0, to: input.exchangeRate!, currency: input.secondCurrency }, by)
         : this.access.log("settings_changed", null, {}, by)]),
@@ -317,6 +370,23 @@ export class Store {
       : [this.access.log(before ? "product_changed" : "product_new", productId, { name }, by, now)]));
     await this.driver.batch(statements);
     return (await this.getProduct(productId))!;
+  }
+
+  /** Changes only the prices, for example after a cost went up. */
+  async setPrices(changes: ReadonlyArray<{ productId: string; presentationId: string | null; price: number }>): Promise<void> {
+    const by = this.access.need("products");
+    if (changes.some(({ price }) => !Number.isSafeInteger(price) || price < 0 || price > MAX_MINOR)) throw new StoreError("invalid");
+    const now = this.now();
+    const currency = (await this.getBusiness())?.baseCurrency;
+    const statements = await Promise.all(changes.map(async ({ productId, presentationId, price }) => {
+      const product = await this.getProduct(productId);
+      const item = presentationId ? (await this.presentations(productId)).find((one) => one.id === presentationId) : product;
+      if (!product || !item) throw new StoreError("not_found");
+      return [{
+        sql: `UPDATE ${presentationId ? "product_presentations" : "products"} SET price = ?, updated_at = ?, device_id = ? WHERE id = ?`, params: [price, now, this.deviceId, item.id],
+      }, this.access.log("product_price", productId, { name: presentationId ? `${product.name} · ${item.name}` : product.name, from: item.price, to: price, currency }, by, now)];
+    }));
+    await this.driver.batch(statements.flat());
   }
 
   /** A code belongs to one thing only, counting every product and presentation. */

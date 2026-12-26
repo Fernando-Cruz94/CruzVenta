@@ -3,9 +3,10 @@ import { MAX_MINOR, type Minor } from "./money.ts";
 import type { Issue, Issues } from "./models.ts";
 import { cleanText } from "./text.ts";
 
-export const MOVEMENT_REASONS = { in: ["change", "owner", "other"], out: ["supplier", "owner", "expense", "other"] } as const;
+export const MOVEMENT_REASONS = { in: ["change", "owner", "other"], out: ["supplier", "owner", "other"] } as const;
 export type MovementKind = keyof typeof MOVEMENT_REASONS;
-export type MovementReason = (typeof MOVEMENT_REASONS)[MovementKind][number] | "exchange";
+/** The last three are written by the program: they belong to an exchange, to an expense or to something cancelled. */
+export type MovementReason = (typeof MOVEMENT_REASONS)[MovementKind][number] | "exchange" | "expense" | "undo";
 
 export const MAX_PIECES = 99_999;
 

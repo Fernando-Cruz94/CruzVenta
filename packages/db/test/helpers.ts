@@ -1,6 +1,6 @@
 import type { BusinessInput } from "@cruzventa/core";
 import { expect } from "vitest";
-import type { SqlDriver, Store } from "../src/index.ts";
+import { realProfit, type SqlDriver, type Store } from "../src/index.ts";
 
 export const business: BusinessInput = {
   name: "Pulpería", phone: "", address: "", baseCurrency: "NIO", secondCurrency: "USD",
@@ -58,7 +58,7 @@ export async function checkReports(db: SqlDriver, store: Store) {
   const one = async (sql: string) => (await db.all<{ value: number }>(sql))[0]!.value;
   expect(report.total).toBe(report.charged - report.refunded);
   expect(report.total).toBe(await one(`SELECT COALESCE((SELECT SUM(total) FROM sales), 0) - COALESCE((SELECT SUM(total) FROM refunds), 0) AS value`));
-  for (const rows of [report.parts, report.products, report.categories, report.people]) {
+  for (const rows of [report.parts, report.products, report.categories, report.people, report.customers]) {
     for (const key of ["total", "tax", "unknown"] as const) expect(rows.reduce((sum, row) => sum + row[key], 0)).toBe(report[key]);
     expect(rows.reduce((sum, row) => sum + (row.profit ?? 0), 0)).toBe(report.profit ?? 0);
   }
@@ -67,4 +67,34 @@ export async function checkReports(db: SqlDriver, store: Store) {
   expect(await db.all(`SELECT id FROM sales s WHERE total + rounding <> (SELECT SUM(CASE kind WHEN 'received' THEN base_amount ELSE -base_amount END) FROM payments WHERE sale_id = s.id)`)).toEqual([]);
   expect(await db.all(`SELECT sale_id FROM refunds r WHERE back_method IS NOT NULL GROUP BY sale_id, back_method, back_currency
     HAVING SUM(back_amount) > (SELECT SUM(amount) FROM payments p WHERE p.sale_id = r.sale_id AND p.method = r.back_method AND p.currency = r.back_currency)`)).toEqual([]);
+}
+
+/** Everything that must be true of purchases, expenses and debts, at any moment. */
+export async function checkBills(db: SqlDriver, store: Store) {
+  expect(await db.all(`PRAGMA integrity_check`)).toEqual([{ integrity_check: "ok" }]);
+  expect(await db.all(`PRAGMA foreign_key_check`)).toEqual([]);
+  // A purchase is the sum of its lines, and nothing is paid twice.
+  expect(await db.all(`SELECT id FROM bills b WHERE kind = 'purchase' AND total <> (SELECT COALESCE(SUM(total), 0) FROM purchase_lines l WHERE l.bill_id = b.id)`)).toEqual([]);
+  const live = `NOT EXISTS (SELECT 1 FROM bill_payment_voids v WHERE v.payment_id = p.id)`;
+  expect(await db.all(`SELECT b.id FROM bills b WHERE total < (SELECT COALESCE(SUM(settled), 0) FROM bill_payments p WHERE p.bill_id = b.id AND ${live})`)).toEqual([]);
+  expect(await db.all(`SELECT c.bill_id FROM bill_cancellations c JOIN bill_payments p ON p.bill_id = c.bill_id WHERE ${live}`)).toEqual([]);
+  // What came out of the drawer for a bill is what its payment says, and the other way around.
+  expect(await db.all(`SELECT p.id FROM bill_payments p LEFT JOIN cash_movements m ON m.id = p.movement_id
+    WHERE (p.source = 'drawer') <> (m.id IS NOT NULL) OR (m.id IS NOT NULL AND (m.kind <> 'out' OR m.amount <> p.amount OR m.currency <> p.currency))`)).toEqual([]);
+  expect(await db.all(`SELECT v.payment_id FROM bill_payment_voids v JOIN bill_payments p ON p.id = v.payment_id JOIN cash_movements m ON m.id = v.movement_id
+    WHERE m.kind <> 'in' OR m.amount <> p.amount OR m.currency <> p.currency OR p.source <> 'drawer'`)).toEqual([]);
+  expect(await db.all(`SELECT id FROM cash_movements m WHERE (reason = 'expense' AND NOT EXISTS (SELECT 1 FROM bill_payments p WHERE p.movement_id = m.id))
+    OR (reason = 'undo' AND NOT EXISTS (SELECT 1 FROM bill_payment_voids v WHERE v.movement_id = m.id))`)).toEqual([]);
+  // Goods came in once, and went out again if the purchase was cancelled.
+  expect(await db.all(`SELECT l.id FROM purchase_lines l JOIN stock_movements m ON m.purchase_line_id = l.id GROUP BY l.id
+    HAVING SUM(m.quantity) <> CASE WHEN EXISTS (SELECT 1 FROM bill_cancellations c WHERE c.bill_id = l.bill_id) THEN 0 ELSE l.stock_quantity END`)).toEqual([]);
+  expect(await db.all(`SELECT id FROM bills b WHERE created_at <> at AND NOT EXISTS (SELECT 1 FROM activity a WHERE a.subject_id = b.id AND a.created_at = b.created_at AND a.kind = b.kind)`)).toEqual([]);
+  // The list, the total owed and the report tell the same story.
+  const owed = await store.bills.owed("2026-12-26");
+  const list = await store.bills.list({ limit: -1 });
+  for (const { currency, amount } of owed.totals) expect(list.filter((bill) => bill.currency === currency).reduce((sum, bill) => sum + bill.owed, 0)).toBe(amount);
+  const report = await store.reports.sales({ marks: ["2000-01-01T00:00:00.000Z", "2100-01-01T00:00:00.000Z"], currency: "NIO" });
+  const spent = list.filter((bill) => bill.kind === "expense" && !bill.cancelled && bill.baseCurrency === "NIO").reduce((sum, bill) => sum + bill.baseTotal, 0);
+  expect(report.expenses.reduce((sum, one) => sum + one.amount, 0)).toBe(spent);
+  if (report.profit !== null) expect(realProfit(report)).toBe(report.profit - spent - report.waste - report.house);
 }

@@ -2,7 +2,7 @@ import type { SqlDriver } from "./driver.ts";
 import { MIGRATIONS, migrate, SchemaError } from "./schema.ts";
 
 /** Why a copy was made. Upgrade copies carry their versions in the name. */
-export type BackupReason = "daily" | "shift" | "restore" | "upgrade";
+export type BackupReason = "daily" | "shift" | "import" | "restore" | "upgrade";
 
 export interface BackupFile {
   name: string;
@@ -26,7 +26,7 @@ export interface Backups {
   /** Copies kept inside this device, newest first. */
   list(): Promise<BackupFile[]>;
   /** Makes a verified copy inside this device and removes the ones that are too old. */
-  create(reason: "daily" | "shift"): Promise<void>;
+  create(reason: "daily" | "shift" | "import"): Promise<void>;
   /** Saves a verified copy where the person chooses. False when they change their mind. */
   save(suggestedName: string): Promise<boolean>;
   /** Asks for a file, or takes a copy of this device, and gets it ready without touching the current data. */
@@ -38,7 +38,7 @@ export interface Backups {
 /** The preference that says when the data was last copied. It travels inside the copy. */
 export const BACKUP_AT = "backup_at";
 const NAME = /^cruzventa-([\w-]+?)-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z(?:SQLite)?\.db$/;
-const LABELS: Record<string, BackupReason> = { daily: "daily", shift: "shift", "before-restore": "restore" };
+const LABELS: Record<string, BackupReason> = { daily: "daily", shift: "shift", import: "import", "before-restore": "restore" };
 
 export const backupLabel = (label: string, now = new Date()) => `cruzventa-${label}-${now.toISOString().replace(/[:.]/g, "-")}`;
 
@@ -52,11 +52,12 @@ export function parseBackup(name: string, size: number): BackupFile | null {
 
 export const newestFirst = (files: BackupFile[]) => files.sort((a, b) => b.at.localeCompare(a.at));
 
-/** Keeps the newest copy of each of the last 7 days with copies and 5 weeks, and the last 3 made before a big change. */
+/** Keeps the newest copy of each of the last 7 days with copies and 5 weeks, the last 3 made before a big change, and the last 3 before importing. */
 export function oldBackups(files: readonly BackupFile[]): string[] {
   const sorted = newestFirst([...files]);
   const usual = sorted.filter((file) => file.reason === "daily" || file.reason === "shift");
-  const keep = new Set(sorted.filter((file) => !usual.includes(file)).slice(0, 3));
+  const imports = sorted.filter((file) => file.reason === "import");
+  const keep = new Set([...sorted.filter((file) => !usual.includes(file) && !imports.includes(file)).slice(0, 3), ...imports.slice(0, 3)]);
   const keepOnePer = (period: (at: Date) => number, limit: number) => {
     const seen = new Set<number>();
     for (const file of usual) {

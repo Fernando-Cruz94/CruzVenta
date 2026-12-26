@@ -1,11 +1,14 @@
 import type { Backups, SqlDriver } from "@cruzventa/db";
 
+/** What an Excel file says it is. */
+export const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
 export interface SharedFile {
   name: string;
-  type: "application/pdf" | "image/png";
+  type: "application/pdf" | "image/png" | typeof XLSX;
   data: Uint8Array<ArrayBuffer>;
 }
-/** Files a person sends or keeps, like tickets. Nothing is ever sent alone. */
+/** Files a person sends or keeps, like tickets and tables. Nothing is ever sent alone. */
 export interface Files {
   /** Where the person chooses. False when they went back without choosing. */
   save(file: SharedFile): Promise<boolean>;
@@ -21,6 +24,8 @@ export interface Platform {
   /** True when a file input can open the device camera. */
   canTakePhoto: boolean;
   openDatabase(): Promise<SqlDriver>;
+  /** How many times to try. On Android two copies of the app can overlap for a moment, for example after an update. */
+  openTries?: number;
   backups: Backups;
   files: Files;
   /** Keeps the system bars readable over the chosen theme. */

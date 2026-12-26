@@ -1,5 +1,5 @@
 import {
-  checkFreeItem, cleanText, discountAmount, discountedLines, isDiscountValid, isSaleValid, rateOf, saleAmounts, settle, stockQuantity,
+  checkFreeItem, cleanNote, cleanText, discountAmount, discountedLines, isDiscountValid, isSaleValid, rateOf, saleAmounts, settle, stockQuantity,
   type Business, type Discount, type DiscountInput, type Method, type Minor, type OtherMethod, type SalePayment, type Unit,
 } from "@cruzventa/core";
 import { doneBy, type Access } from "./access.ts";
@@ -37,6 +37,12 @@ export interface OpenSale {
   slot: number;
   lines: OpenLine[];
   discount: Discount | null;
+  customer: SaleCustomer | null;
+  note: string;
+}
+export interface SaleCustomer {
+  id: string;
+  name: string;
 }
 
 export interface Sale {
@@ -51,6 +57,9 @@ export interface Sale {
   rounding: Minor;
   /** Already taken off the total. */
   discount: Minor;
+  customer: SaleCustomer | null;
+  /** Only for the business. */
+  note: string;
   cancelled: boolean;
   /** How much of the total came back. */
   refunded: Minor;
@@ -90,11 +99,13 @@ export interface SaleDetail extends Sale {
 }
 
 const SALE_COLUMNS = `s.id, s.number, s.created_at AS createdAt, s.base_currency AS baseCurrency, s.second_currency AS secondCurrency,
-  s.exchange_rate AS exchangeRate, s.total, s.tax, s.rounding, s.discount,
+  s.exchange_rate AS exchangeRate, s.total, s.tax, s.rounding, s.discount, s.note, s.customer_id AS customerId, (SELECT c.name FROM customers c WHERE c.id = s.customer_id) AS customerName,
   EXISTS (SELECT 1 FROM refunds r WHERE r.sale_id = s.id AND r.kind = 'cancel') AS cancelled,
   (SELECT COALESCE(SUM(r.total), 0) FROM refunds r WHERE r.sale_id = s.id) AS refunded`;
-type SaleRow = Omit<Sale, "cancelled"> & { cancelled: number };
-const toSale = <T extends SaleRow>({ cancelled, ...row }: T) => ({ ...row, cancelled: cancelled === 1 });
+interface CustomerRow { customerId: string | null; customerName: string | null }
+type SaleRow = Omit<Sale, "cancelled" | "customer"> & CustomerRow & { cancelled: number };
+const toCustomer = ({ customerId, customerName }: CustomerRow): SaleCustomer | null => (customerId === null ? null : { id: customerId, name: customerName! });
+const toSale = <T extends SaleRow>({ cancelled, customerId, customerName, ...row }: T) => ({ ...row, cancelled: cancelled === 1, customer: toCustomer({ customerId, customerName }) });
 
 const DISCOUNT = `discount_kind AS kind, discount_value AS value, discount_gross AS gross`;
 type DiscountRow = { [K in keyof Discount]: Discount[K] | null };
@@ -125,16 +136,28 @@ export class Sales {
 
   async listOpen(): Promise<OpenSale[]> {
     const [sales, lines] = await Promise.all([
-      this.driver.all<DiscountRow & { id: string; slot: number }>(`SELECT id, slot, ${DISCOUNT} FROM open_sales ORDER BY slot, id`),
+      this.driver.all<DiscountRow & CustomerRow & { id: string; slot: number; note: string }>(
+        `SELECT o.id, slot, ${DISCOUNT}, note, customer_id AS customerId, c.name AS customerName FROM open_sales o LEFT JOIN customers c ON c.id = o.customer_id ORDER BY slot, o.id`),
       this.driver.all<OpenLine & { saleId: string }>(`${OPEN_LINES} ORDER BY l.position`),
     ]);
     return sales.map((sale) => ({
-      id: sale.id, slot: sale.slot, discount: toDiscount(sale), lines: lines.filter((line) => line.saleId === sale.id).map(({ saleId: _, ...line }) => line),
+      id: sale.id, slot: sale.slot, discount: toDiscount(sale), customer: toCustomer(sale), note: sale.note, lines: lines.filter((line) => line.saleId === sale.id).map(({ saleId: _, ...line }) => line),
     }));
   }
 
+  /** Whose sale it is and what to remember about it. An empty sale can have them too. */
+  async setInfo(sale: { id: string; slot: number; customer: SaleCustomer | null; note: string }): Promise<void> {
+    this.access.needUser();
+    const now = new Date().toISOString();
+    await this.driver.batch([{
+      sql: `INSERT INTO open_sales (id, slot, customer_id, note, created_at, updated_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET customer_id = excluded.customer_id, note = excluded.note, updated_at = excluded.updated_at`,
+      params: [sale.id, sale.slot, sale.customer?.id ?? null, cleanNote(sale.note), now, now, this.deviceId],
+    }]);
+  }
+
   /**
-   * Replaces the open sale. It is a single write with nothing to wait for before it,
+   * Replaces the open sale, but not its customer or its note. It is a single write with nothing to wait for before it,
    * so quick taps are saved in the order they were made. The discount is only kept or removed here.
    */
   async saveOpen(sale: { id: string; slot: number; lines: readonly OpenLineInput[]; discount?: Discount | null }): Promise<void> {
@@ -197,7 +220,7 @@ export class Sales {
 
     const [business, lines, [open]] = await Promise.all([
       this.getBusiness(), this.openLines(id),
-      this.driver.all<DiscountRow & { user: string | null; approver: string | null }>(`SELECT ${DISCOUNT}, discount_user AS user, discount_approver AS approver FROM open_sales WHERE id = ?`, [id]),
+      this.driver.all<DiscountRow & { user: string | null; approver: string | null; customerId: string | null; note: string }>(`SELECT ${DISCOUNT}, customer_id AS customerId, note, discount_user AS user, discount_approver AS approver FROM open_sales WHERE id = ?`, [id]),
     ]);
     if (!business || !isSaleValid(lines, business.pricesIncludeTax)) throw new StoreError("invalid");
     if (lines.some((line) => !line.productId && Object.keys(checkFreeItem(line)).length)) throw new StoreError("invalid");
@@ -220,11 +243,11 @@ export class Sales {
     try {
       await this.driver.batch([
         {
-          sql: `INSERT INTO sales (id, number, base_currency, second_currency, exchange_rate, prices_include_tax, total, tax, rounding, discount,
+          sql: `INSERT INTO sales (id, number, base_currency, second_currency, exchange_rate, prices_include_tax, total, tax, rounding, discount, customer_id, note,
             shift_id, created_at, updated_at, device_id)
-            VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM sales WHERE device_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, (${OPEN_SHIFT}), ?, ?, ?)`,
+            VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM sales WHERE device_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (${OPEN_SHIFT}), ?, ?, ?)`,
           params: [id, this.deviceId, business.baseCurrency, business.secondCurrency, business.exchangeRate, business.pricesIncludeTax ? 1 : 0,
-            total, tax, paid.rounding, discount, this.deviceId, now, now, this.deviceId],
+            total, tax, paid.rounding, discount, open?.customerId ?? null, open?.note ?? "", this.deviceId, now, now, this.deviceId],
         },
         ...lines.flatMap((line, position) => {
           const lineId = crypto.randomUUID();
@@ -263,8 +286,9 @@ export class Sales {
   }
 
   /** Newest first. */
-  async list(limit: number, offset = 0): Promise<Sale[]> {
-    return (await this.driver.all<SaleRow>(`SELECT ${SALE_COLUMNS} FROM sales s ORDER BY s.created_at DESC, s.number DESC LIMIT ? OFFSET ?`, [limit, offset])).map(toSale);
+  async list(limit: number, customerId?: string): Promise<Sale[]> {
+    return (await this.driver.all<SaleRow>(`SELECT ${SALE_COLUMNS} FROM sales s${customerId ? " WHERE s.customer_id = ?" : ""} ORDER BY s.created_at DESC, s.number DESC LIMIT ?`,
+      [...(customerId ? [customerId] : []), limit])).map(toSale);
   }
 
   async get(id: string): Promise<SaleDetail | null> {

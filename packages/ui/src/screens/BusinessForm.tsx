@@ -1,12 +1,13 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  checkBusiness, CURRENCIES, formatMoney, formatScaled, getCurrency, parseScaled, RATE_DECIMALS, roundingSteps,
-  type Business, type BusinessInput, type Issues, type NumberFormat,
+  checkBusiness, COUNTRIES, CURRENCIES, formatMoney, formatScaled, getCurrency, parseScaled, RATE_DECIMALS, roundingSteps, SHOP_KINDS, TAX_DECIMALS,
+  type Business, type BusinessInput, type Issues, type NumberFormat, type Shop,
 } from "@cruzventa/core";
 import { StoreError, type Store } from "@cruzventa/db";
 import { SelectField, TextField } from "../components.tsx";
 import { focusFirstError, issueKey } from "../form.ts";
-import type { Translate } from "../i18n/index.ts";
+import type { Language, Translate } from "../i18n/index.ts";
+import { countryNames, starter } from "../starter.ts";
 
 const writeRate = (rate: number | null, format: NumberFormat) =>
   rate === null ? "" : formatScaled(rate, RATE_DECIMALS, format, { minDecimals: 2 });
@@ -14,6 +15,7 @@ const writeRate = (rate: number | null, format: NumberFormat) =>
 interface Props {
   store: Store;
   t: Translate;
+  language: Language;
   business: Business | null;
   /** Asks before existing prices move to another currency. */
   confirmCurrency?(currency: string): Promise<boolean>;
@@ -25,13 +27,17 @@ interface Props {
 }
 
 /** First setup and, later, the business section of Settings. */
-export function BusinessForm({ store, t, business, confirmCurrency, saving, run, onSaved, onDirty, extra }: Props) {
+export function BusinessForm({ store, t, language, business, confirmCurrency, saving, run, onSaved, onDirty, extra }: Props) {
   const form = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState<BusinessInput>(business ?? {
     name: "", phone: "", address: "", baseCurrency: "", secondCurrency: null, exchangeRate: null,
     numberFormat: "comma-dot", pricesIncludeTax: true, cashRounding: 0,
   });
   const [rateText, setRateText] = useState(writeRate(draft.exchangeRate, draft.numberFormat));
+  const [country, setCountry] = useState("");
+  const [shop, setShop] = useState<Shop | "">("");
+  const template = COUNTRIES.find(({ code }) => code === country) ?? null;
+  const start = starter(t, template, shop || null);
   const [issues, setIssues] = useState<Issues<BusinessInput>>({});
 
   function change(values: Partial<BusinessInput>) {
@@ -51,6 +57,14 @@ export function BusinessForm({ store, t, business, confirmCurrency, saving, run,
     change({ baseCurrency, secondCurrency, exchangeRate: null, cashRounding: 0 });
   }
 
+  function pickCountry(code: string) {
+    setCountry(code);
+    const found = COUNTRIES.find((one) => one.code === code);
+    if (!found) return;
+    setRateText("");
+    change({ baseCurrency: found.currency, secondCurrency: found.second, exchangeRate: null });
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     const input = { ...draft, exchangeRate: draft.secondCurrency ? parseScaled(rateText, RATE_DECIMALS, draft.numberFormat) : null };
@@ -59,7 +73,7 @@ export function BusinessForm({ store, t, business, confirmCurrency, saving, run,
     if (Object.keys(found).length) return focusFirstError(form.current);
     void run(async () => {
       try {
-        const saved = await store.saveBusiness(input).catch(async (error: unknown) => {
+        const saved = await store.saveBusiness(input, { start: business ? undefined : start }).catch(async (error: unknown) => {
           if (!(error instanceof StoreError && error.reason === "currency_change")) throw error;
           return (await confirmCurrency?.(input.baseCurrency)) ? store.saveBusiness(input, { keepPriceNumbers: true }) : null;
         });
@@ -85,6 +99,14 @@ export function BusinessForm({ store, t, business, confirmCurrency, saving, run,
     .map(({ code }) => ({ value: code, label: `${t(`currency_${code}` as "currency_USD")} (${code})` }))
     .sort((a, b) => a.label.localeCompare(b.label));
 
+  const nameOf = countryNames(language);
+  const countries = COUNTRIES.map(({ code }) => ({ value: code, label: nameOf(code) })).sort((a, b) => a.label.localeCompare(b.label, language));
+  const promises = [
+    ...start.taxes.map((tax) => t("start_tax", { name: tax.name, rate: formatScaled(tax.rate, TAX_DECIMALS, draft.numberFormat, { minDecimals: 0 }) })),
+    ...(start.categories.length ? [t("start_categories", { names: start.categories.map((one) => one.name).join(", ") })] : []),
+    ...(start.modulesOff.length ? [t("start_modules", { names: start.modulesOff.map((one) => t(`module_${one}`)).join(", ") })] : []),
+  ];
+
   return (
     <form ref={form} className="stack" onSubmit={submit} noValidate>
       <section className="panel stack">
@@ -97,6 +119,13 @@ export function BusinessForm({ store, t, business, confirmCurrency, saving, run,
             <TextField label={t("ticket_message")} aside={t("optional")} note={t("ticket_message_hint")} maxLength={200} value={draft.ticketMessage ?? ""} error={problem("ticketMessage")} onText={(ticketMessage) => change({ ticketMessage })} />
           </div>
         )}
+        {!business && (
+          <div className="pair wide">
+            <SelectField label={t("country")} aside={t("optional")} value={country} onText={pickCountry} options={[{ value: "", label: t("country_none") }, ...countries]} />
+            <SelectField label={t("shop")} aside={t("optional")} value={shop} onText={(value) => setShop(value as Shop | "")} options={[{ value: "", label: t("shop_none") }, ...SHOP_KINDS.map((value) => ({ value, label: t(`shop_${value}`) }))]} />
+          </div>
+        )}
+        {!business && promises.length > 0 && <div className="field-note start-list" aria-live="polite"><b>{t("start_title")}</b><ul>{promises.map((text) => <li key={text}>{text}</li>)}</ul>{t("start_change")}</div>}
       </section>
       <section className="panel stack">
         <h2>{t("money")}</h2>

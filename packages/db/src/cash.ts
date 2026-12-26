@@ -58,7 +58,9 @@ export interface ShiftReport extends Omit<ClosedShift, "differences"> {
 
 const SHIFT = `s.id, s.number, s.created_at AS openedAt`;
 const MOVEMENTS = `SELECT id, kind, reason, note, exchange_id AS exchangeId, currency, amount, created_at AS createdAt,
-  ${doneBy("COALESCE(cash_movements.exchange_id, cash_movements.id)")} AS by
+  COALESCE(${doneBy("COALESCE(cash_movements.exchange_id, cash_movements.id)")},
+    (SELECT u.name FROM bill_payments p LEFT JOIN bill_payment_voids v ON v.payment_id = p.id JOIN activity a ON a.subject_id = p.bill_id JOIN users u ON u.id = a.user_id
+      WHERE (p.movement_id = cash_movements.id OR v.movement_id = cash_movements.id) AND a.created_at = cash_movements.created_at LIMIT 1)) AS by
   FROM cash_movements WHERE shift_id = ? ORDER BY created_at, exchange_id, kind DESC, rowid`;
 
 /** The cash drawer. Records are added and never changed, and ids come from outside so a retry cannot repeat one. */

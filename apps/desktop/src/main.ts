@@ -75,8 +75,8 @@ function connectDatabase(): void {
   handle(FILE_SAVE, async (suggestedName: string, data: Uint8Array) => {
     const name = basename(suggestedName);
     const extension = extname(name).slice(1);
-    if (extension !== "pdf" && extension !== "png") throw new Error("Unknown kind of file");
-    const { canceled, filePath } = await dialog.showSaveDialog(window!, { defaultPath: join(app.getPath("documents"), name), filters: [{ name: extension.toUpperCase(), extensions: [extension] }] });
+    if (extension !== "pdf" && extension !== "png" && extension !== "xlsx") throw new Error("Unknown kind of file");
+    const { canceled, filePath } = await dialog.showSaveDialog(window!, { defaultPath: join(app.getPath("documents"), name), filters: [{ name: extension === "xlsx" ? "Excel" : extension.toUpperCase(), extensions: [extension] }] });
     if (canceled || !filePath) return false;
     await writeFile(filePath, data);
     return true;
@@ -88,7 +88,7 @@ function connectDatabase(): void {
 
   handle(BACKUP_LIST, () => backups.list());
   handle(BACKUP_CREATE, (reason: string) => {
-    if (reason !== "daily" && reason !== "shift") throw new Error("Unknown reason");
+    if (reason !== "daily" && reason !== "shift" && reason !== "import") throw new Error("Unknown reason");
     return backups.create(reason);
   });
   handle(BACKUP_SAVE, async (suggestedName: string) => {

@@ -220,6 +220,78 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
     `CREATE INDEX refunds_newest ON refunds (created_at)`,
     `ALTER TABLE business ADD COLUMN ticket_message TEXT NOT NULL DEFAULT ''`,
   ],
+  [
+    `CREATE TABLE suppliers (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_search TEXT NOT NULL, phone TEXT NOT NULL, notes TEXT NOT NULL, ${audit})`,
+    `CREATE TABLE expense_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, ${audit})`,
+    // What the shop has to pay. "at" is when it happened, which can be before it was written down.
+    `CREATE TABLE bills (
+      id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('purchase', 'expense')), supplier_id TEXT REFERENCES suppliers (id),
+      category TEXT, note TEXT NOT NULL, document TEXT NOT NULL, at TEXT NOT NULL, due_day TEXT,
+      currency TEXT NOT NULL, exchange_rate INTEGER NOT NULL CHECK (exchange_rate > 0), total INTEGER NOT NULL CHECK (total >= 0),
+      base_currency TEXT NOT NULL, base_total INTEGER NOT NULL CHECK (base_total >= 0), ${stamps}, CHECK ((kind = 'expense') = (category IS NOT NULL)))`,
+    `CREATE INDEX bills_newest ON bills (kind, at)`,
+    `CREATE INDEX bills_supplier ON bills (supplier_id)`,
+    // "cost" is what one unit of the product cost, in the main currency. Empty for a gift.
+    `CREATE TABLE purchase_lines (
+      id TEXT PRIMARY KEY, bill_id TEXT NOT NULL REFERENCES bills (id), position INTEGER NOT NULL, product_id TEXT NOT NULL REFERENCES products (id),
+      name TEXT NOT NULL, presentation_id TEXT REFERENCES product_presentations (id), presentation_name TEXT,
+      quantity INTEGER NOT NULL CHECK (quantity > 0), stock_quantity INTEGER NOT NULL CHECK (stock_quantity > 0),
+      total INTEGER NOT NULL CHECK (total >= 0), cost_before INTEGER NOT NULL, cost INTEGER CHECK (cost > 0), ${stamps})`,
+    `CREATE INDEX purchase_lines_bill ON purchase_lines (bill_id, position)`,
+    `CREATE INDEX purchase_lines_product ON purchase_lines (product_id)`,
+    // "settled" is how much of the bill it covers, in the currency of the bill. The rest is owed.
+    `CREATE TABLE bill_payments (
+      id TEXT PRIMARY KEY, bill_id TEXT NOT NULL REFERENCES bills (id), source TEXT NOT NULL CHECK (source IN ('drawer', 'other')),
+      movement_id TEXT UNIQUE REFERENCES cash_movements (id), currency TEXT NOT NULL, exchange_rate INTEGER NOT NULL CHECK (exchange_rate > 0),
+      amount INTEGER NOT NULL CHECK (amount > 0), settled INTEGER NOT NULL CHECK (settled > 0), ${stamps}, CHECK ((source = 'drawer') = (movement_id IS NOT NULL)))`,
+    `CREATE INDEX bill_payments_bill ON bill_payments (bill_id)`,
+    // Undoing is a new record. The movement is there when the money went back to the drawer.
+    `CREATE TABLE bill_payment_voids (payment_id TEXT PRIMARY KEY REFERENCES bill_payments (id), movement_id TEXT UNIQUE REFERENCES cash_movements (id), ${stamps})`,
+    `CREATE TABLE bill_cancellations (bill_id TEXT PRIMARY KEY REFERENCES bills (id), note TEXT NOT NULL, ${stamps})`,
+    `CREATE VIEW bill_state AS SELECT b.id, c.bill_id IS NOT NULL AS cancelled,
+      IIF(c.bill_id IS NOT NULL, 0, b.total - (SELECT COALESCE(SUM(p.settled), 0) FROM bill_payments p
+        WHERE p.bill_id = b.id AND NOT EXISTS (SELECT 1 FROM bill_payment_voids v WHERE v.payment_id = p.id))) AS owed
+      FROM bills b LEFT JOIN bill_cancellations c ON c.bill_id = b.id`,
+    `CREATE TRIGGER bill_payments_not_more BEFORE INSERT ON bill_payments
+      WHEN EXISTS (SELECT 1 FROM bill_state s WHERE s.id = NEW.bill_id AND (s.cancelled OR NEW.settled > s.owed))
+      BEGIN SELECT RAISE(ABORT, 'More than what is owed'); END`,
+    `CREATE TRIGGER bill_cancellations_undone BEFORE INSERT ON bill_cancellations
+      WHEN EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = NEW.bill_id AND NOT EXISTS (SELECT 1 FROM bill_payment_voids v WHERE v.payment_id = p.id))
+      BEGIN SELECT RAISE(ABORT, 'It still has payments'); END`,
+    ...["bills", "purchase_lines", "bill_payments", "bill_payment_voids", "bill_cancellations"].flatMap((table) => ["UPDATE", "DELETE"].map((action) =>
+      `CREATE TRIGGER ${table}_no_${action.toLowerCase()} BEFORE ${action} ON ${table} BEGIN SELECT RAISE(ABORT, 'This record cannot change'); END`)),
+    // Something to remember every month. "since" is the first month it counts for.
+    `CREATE TABLE recurring_expenses (
+      id TEXT PRIMARY KEY, supplier_id TEXT REFERENCES suppliers (id), category TEXT NOT NULL, note TEXT NOT NULL, currency TEXT NOT NULL,
+      amount INTEGER NOT NULL CHECK (amount > 0), day INTEGER NOT NULL CHECK (day BETWEEN 1 AND 31), since TEXT NOT NULL, ${audit})`,
+    // Months already answered. Without a bill, that month there was nothing to pay.
+    `CREATE TABLE recurring_done (
+      recurring_id TEXT NOT NULL REFERENCES recurring_expenses (id), month TEXT NOT NULL, bill_id TEXT UNIQUE REFERENCES bills (id), ${stamps}, PRIMARY KEY (recurring_id, month))`,
+    `ALTER TABLE stock_movements ADD COLUMN purchase_line_id TEXT REFERENCES purchase_lines (id)`,
+    `CREATE UNIQUE INDEX stock_movements_purchase ON stock_movements (purchase_line_id, kind) WHERE purchase_line_id IS NOT NULL`,
+    // Money taken out for the shop was already an expense. It keeps the id of its movement.
+    `INSERT INTO bills (id, kind, category, note, document, at, currency, exchange_rate, total, base_currency, base_total, created_at, updated_at, device_id)
+      SELECT m.id, 'expense', 'other', m.note, '', m.created_at, m.currency, IIF(m.currency = b.base_currency, 1000000, b.exchange_rate), m.amount, b.base_currency,
+        IIF(m.currency = b.base_currency, m.amount, (m.amount * b.exchange_rate * IIF(b.base_currency IN ('CLP', 'PYG'), 1, 100) + 500000 * IIF(m.currency IN ('CLP', 'PYG'), 1, 100))
+          / (1000000 * IIF(m.currency IN ('CLP', 'PYG'), 1, 100))), m.created_at, m.updated_at, m.device_id
+      FROM cash_movements m JOIN business b ON b.deleted_at IS NULL WHERE m.kind = 'out' AND m.reason = 'expense' AND m.currency IN (b.base_currency, b.second_currency)`,
+    `INSERT INTO bill_payments (id, bill_id, source, movement_id, currency, exchange_rate, amount, settled, created_at, updated_at, device_id)
+      SELECT b.id, b.id, 'drawer', b.id, b.currency, b.exchange_rate, b.total, b.total, b.created_at, b.updated_at, b.device_id FROM bills b`,
+  ],
+  [
+    `CREATE TABLE customers (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_search TEXT NOT NULL, phone TEXT NOT NULL, phone_digits TEXT NOT NULL, notes TEXT NOT NULL, ${audit})`,
+    ...["open_sales", "sales"].flatMap((table) => [
+      `ALTER TABLE ${table} ADD COLUMN customer_id TEXT REFERENCES customers (id)`,
+      `ALTER TABLE ${table} ADD COLUMN note TEXT NOT NULL DEFAULT ''`,
+    ]),
+    `CREATE INDEX sales_customer ON sales (customer_id, created_at) WHERE customer_id IS NOT NULL`,
+  ],
+  // 9: how the program looks in each business, and the parts it does not use.
+  [
+    `ALTER TABLE business ADD COLUMN logo TEXT`,
+    `ALTER TABLE business ADD COLUMN color TEXT NOT NULL DEFAULT 'navy'`,
+    `ALTER TABLE business ADD COLUMN modules_off TEXT NOT NULL DEFAULT ''`,
+  ],
 ];
 
 export class SchemaError extends Error {

@@ -333,7 +333,7 @@ it("keeps everything from the version before", async () => {
   await upgraded.saveBusiness(business);
   const sale = (await upgraded.sales.get("s"))!;
   expect(sale).toMatchObject({ total: 200, discount: 0, cancelled: false, refunded: 0, by: null, refunds: [] });
-  expect(await upgraded.sales.listOpen()).toEqual([{ id: "o", slot: 1, lines: [], discount: null }]);
+  expect(await upgraded.sales.listOpen()).toMatchObject([{ id: "o", slot: 1, lines: [], discount: null }]);
   await upgraded.refunds.save(uuid(), "s", { kind: "cancel", reason: "mistake", note: "", currency: "NIO", items: [] }, 200);
   expect((await upgraded.getProduct("p"))!.stock).toBe(0);
   expect(await old.all(`SELECT SUM(amount) AS sum FROM drawer`)).toEqual([{ sum: 0 }]);

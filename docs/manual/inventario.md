@@ -22,6 +22,8 @@ En el producto, escribe un número en **Avisar cuando queden**. Al llegar a él,
 
 ## Llegó mercancía
 
+Es la forma rápida: solo suma existencias. Para anotar también el costo, el proveedor y el pago, usa **Anotar compra** ([Compras y gastos](compras.md)). Usa una u otra, no las dos.
+
 1. Entra a **Inventario** y toca **Llegó mercancía**.
 2. Busca el producto o lee su código con la cámara.
 3. Escribe cuánto entró. Si tiene cajas, puedes escribir cajas y unidades sueltas a la vez.

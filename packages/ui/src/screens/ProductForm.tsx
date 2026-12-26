@@ -8,6 +8,7 @@ import { Icon, SelectField, TextField } from "../components.tsx";
 import { useApp, useBack, useDirty } from "../context.tsx";
 import { focusFirstError, issueKey, useSaving } from "../form.ts";
 import { shrinkPhoto } from "../photo.ts";
+import { PricesDialog } from "./BillDialogs.tsx";
 import { CategoryDialog } from "./Categories.tsx";
 import { useQuantity } from "../quantity.ts";
 import { PresentationDialog } from "./PresentationDialog.tsx";
@@ -31,7 +32,7 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
   onCategory(): Promise<void>;
   onStock(): void;
 }) {
-  const { store, platform, business, t, notify, ask, confirmLeave, can } = useApp();
+  const { store, platform, business, t, notify, ask, confirmLeave, can, uses } = useApp();
   const showsCost = can("costs");
   const { saving, run } = useSaving();
   const quantity = useQuantity();
@@ -57,6 +58,7 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
   // Moved from here, the stock changes while the form is open.
   const [current, setCurrent] = useState(product);
   const [showStock, setShowStock] = useState(false);
+  const [showPrices, setShowPrices] = useState(false);
   const isTracked = current !== null && current.stock !== null;
   /** Undefined until they are read: saving then leaves them as they are. */
   const [presentations, setPresentations] = useState<PresentationInput[] | undefined>(product?.presentationCount ? undefined : []);
@@ -160,6 +162,7 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
             <TextField label={t(taxRate && !included ? "product_price_before_tax" : "product_price")} inputMode="decimal" value={draft.price} error={problem("price")} onBlur={() => tidy("price")} onText={(text) => change({ price: text })} />
           </div>
           {showsCost && <Earnings cost={cost} price={price} taxRate={taxRate} included={included} money={money} />}
+          {showsCost && uses("bills") && product && <button type="button" className="button" onClick={() => setShowPrices(true)}>{t("prices_open")}</button>}
           <div className="field">
             <span className="field-label">{t("photo")}</span>
             <ProductPhoto size="big" product={product} override={photo} color={category?.color} name={draft.name} />
@@ -182,7 +185,7 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
               options={[{ value: "", label: t("product_tax_none") }, ...taxes.map((tax) => ({ value: tax.id, label: tax.name }))]} />
           )}
           <SelectField label={t("unit")} value={draft.unit} onText={(unit) => change({ unit: unit as Unit })} options={UNITS.map((unit) => ({ value: unit, label: t(`unit_${unit}`) }))} />
-          <section className="group">
+          {uses("stock") && <section className="group">
             <h3>{t("stock")}</h3>
             {isTracked && draft.tracked && (
               <>
@@ -200,7 +203,7 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
             {draft.tracked && (
               <TextField label={t("stock_min")} aside={t("optional")} note={t("stock_min_hint")} inputMode="decimal" value={draft.minStock} error={problem("minStock")} onText={(minStock) => change({ minStock })} />
             )}
-          </section>
+          </section>}
           {presentations && (
             <section className="group">
               <h3>{t("presentations")}</h3>
@@ -221,6 +224,7 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
           <button className="button primary large" aria-disabled={saving}>{t(saving ? "saving" : "save")}</button>
         </div>
       </form>
+      {showPrices && product && <PricesDialog product={product} onClose={() => setShowPrices(false)} />}
       {showStock && current && <StockDialog product={current} onClose={() => setShowStock(false)} onChanged={(fresh) => { setCurrent(fresh); onStock(); }} />}
       {presentation && (
         <PresentationDialog value={presentation.value} unit={draft.unit} cost={showsCost ? cost ?? 0 : 0} taxRate={taxRate} onClose={() => setPresentation(null)}

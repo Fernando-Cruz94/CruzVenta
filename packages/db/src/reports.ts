@@ -36,6 +36,15 @@ export interface SalesReport extends Sold {
   methods: Array<{ method: Method; amount: Minor }>;
   /** Who charged it. Null when the PIN was off. */
   people: Array<Sold & { name: string | null }>;
+  /** Who bought it. Null for the sales without a customer. */
+  customers: Array<Sold & { id: string | null; name: string | null }>;
+  /** What else took money from the profit. */
+  expenses: Array<{ category: string; amount: Minor }>;
+  /** At cost: what was damaged or lost, and what the house used. */
+  waste: Minor;
+  house: Minor;
+  /** How many of those losses have no cost written down. */
+  lossesUnknown: number;
   /** Main currencies used in that time: normally one. */
   currencies: string[];
 }
@@ -54,18 +63,26 @@ export interface TodaySummary {
  * Every line sold and, with the opposite sign, every line that came back. What comes back counts on the day it came back,
  * like in the drawer. Costs are rounded line by line, so the parts of a report always add up to its total.
  */
-const LINES = `WITH lines AS (
-  SELECT s.id AS sale, s.created_at AS at, l.product_id AS product, l.total, l.tax, COALESCE(l.stock_quantity, l.quantity) AS quantity,
-      (l.cost * l.quantity + 500) / 1000 AS spent
-    FROM sales s JOIN sale_lines l ON l.sale_id = s.id WHERE s.created_at >= ?1 AND s.created_at < ?2 AND s.base_currency = ?3
-  UNION ALL
-  SELECT sale, at, product, -total, -tax, -moved, -((cost * (before + quantity) + 500) / 1000 - (cost * before + 500) / 1000) FROM (
-    SELECT r.sale_id AS sale, r.created_at AS at, l.product_id AS product, i.total, i.tax, i.quantity, l.cost,
+const RETURNS = `WITH returns AS (
+  SELECT sale, at, product, total, tax, moved, damaged, (cost * (before + quantity) + 500) / 1000 - (cost * before + 500) / 1000 AS spent FROM (
+    SELECT r.sale_id AS sale, r.created_at AS at, l.product_id AS product, i.total, i.tax, i.quantity, i.damaged, l.cost,
         i.quantity * COALESCE(l.stock_quantity, l.quantity) / l.quantity AS moved,
         (SELECT COALESCE(SUM(o.quantity), 0) FROM refund_lines o WHERE o.sale_line_id = i.sale_line_id AND o.rowid < i.rowid) AS before
       FROM refunds r JOIN sales s ON s.id = r.sale_id JOIN refund_lines i ON i.refund_id = r.id JOIN sale_lines l ON l.id = i.sale_line_id
       WHERE r.created_at >= ?1 AND r.created_at < ?2 AND s.base_currency = ?3))`;
+const LINES = `${RETURNS}, lines AS (
+  SELECT s.id AS sale, s.created_at AS at, l.product_id AS product, l.total, l.tax, COALESCE(l.stock_quantity, l.quantity) AS quantity,
+      (l.cost * l.quantity + 500) / 1000 AS spent
+    FROM sales s JOIN sale_lines l ON l.sale_id = s.id WHERE s.created_at >= ?1 AND s.created_at < ?2 AND s.base_currency = ?3
+  UNION ALL
+  SELECT sale, at, product, -total, -tax, -moved, -spent FROM returns)`;
 const SUMS = `SUM(total) AS total, SUM(tax) AS tax, SUM(total - tax - spent) AS profit, SUM(CASE WHEN spent IS NULL THEN total - tax ELSE 0 END) AS unknown`;
+
+/** What is left after everything. Null when the cost of what was sold is not known. */
+export function realProfit({ profit, unknown, expenses, waste, house }: Pick<SalesReport, "profit" | "unknown" | "expenses" | "waste" | "house">): Minor | null {
+  if (profit === null && unknown !== 0) return null;
+  return (profit ?? 0) - expenses.reduce((all, one) => all + one.amount, 0) - waste - house;
+}
 
 const NOTHING: Sold = { total: 0, tax: 0, profit: null, unknown: 0 };
 const add = (a: Sold, b: Sold): Sold => ({
@@ -100,12 +117,14 @@ export class Reports {
     const params = [...span, currency];
     // Any time zone starts its day at a multiple of ten minutes, and most of them on the hour.
     const width = marks.every((mark) => /T\d\d:00:00/.test(mark)) ? 13 : 15;
-    const [products, times, people, [counts], methods, currencies] = await Promise.all([
+    const [products, times, people, customers, [counts], methods, currencies, expenses, [losses], [broken]] = await Promise.all([
       this.driver.all<SoldProduct>(`${LINES} SELECT p.id, p.name, c.id AS categoryId, COALESCE(p.unit, 'unit') AS unit, SUM(quantity) AS quantity, ${SUMS}
         FROM lines l LEFT JOIN products p ON p.id = l.product LEFT JOIN categories c ON c.id = p.category_id AND c.deleted_at IS NULL GROUP BY l.product ORDER BY 6 DESC, p.name_search`, params),
       this.driver.all<Sold & { time: string }>(`${LINES} SELECT substr(at, 1, ${width}) AS time, ${SUMS} FROM lines GROUP BY 1`, params),
       this.driver.all<Sold & { name: string | null }>(`${LINES} SELECT u.name, ${SUMS} FROM lines
         LEFT JOIN activity a ON a.subject_id = lines.sale AND a.kind = 'sale' LEFT JOIN users u ON u.id = a.user_id GROUP BY u.id ORDER BY 2 DESC`, params),
+      this.driver.all<Sold & { id: string | null; name: string | null }>(`${LINES} SELECT c.id, c.name, ${SUMS} FROM (SELECT l.*, (SELECT b.customer_id FROM sales b WHERE b.id = l.sale) AS customer FROM lines l)
+        LEFT JOIN customers c ON c.id = customer GROUP BY c.id ORDER BY 3 DESC, c.name_search`, params),
       this.driver.all<{ count: number; charged: number; cancelled: number; refunded: number }>(
         `SELECT COUNT(*) AS count, COALESCE(SUM(total), 0) AS charged,
           (SELECT COUNT(*) FROM refunds r JOIN sales s ON s.id = r.sale_id WHERE r.kind = 'cancel' AND r.created_at >= ?1 AND r.created_at < ?2 AND s.base_currency = ?3) AS cancelled,
@@ -119,7 +138,16 @@ export class Reports {
           UNION ALL SELECT r.back_method, -r.back_base FROM refunds r JOIN sales s ON s.id = r.sale_id WHERE r.created_at >= ?1 AND r.created_at < ?2 AND s.base_currency = ?3 AND r.back_method IS NOT NULL)
           GROUP BY method ORDER BY 2 DESC`, params),
       this.driver.all<{ currency: string }>(`SELECT base_currency AS currency FROM sales WHERE created_at >= ? AND created_at < ?
-        UNION SELECT s.base_currency FROM refunds r JOIN sales s ON s.id = r.sale_id WHERE r.created_at >= ? AND r.created_at < ? ORDER BY 1`, [...span, ...span]),
+        UNION SELECT s.base_currency FROM refunds r JOIN sales s ON s.id = r.sale_id WHERE r.created_at >= ? AND r.created_at < ?
+        UNION SELECT base_currency FROM bills WHERE kind = 'expense' AND at >= ? AND at < ? ORDER BY 1`, [...span, ...span, ...span]),
+      this.driver.all<{ category: string; amount: number }>(`SELECT category, SUM(base_total) AS amount FROM bills
+        WHERE kind = 'expense' AND at >= ? AND at < ? AND base_currency = ? AND id NOT IN (SELECT bill_id FROM bill_cancellations) GROUP BY category ORDER BY 2 DESC`, params),
+      this.driver.all<{ waste: number; house: number; unknown: number }>(
+        `SELECT COALESCE(SUM(IIF(kind = 'waste', lost, 0)), 0) AS waste, COALESCE(SUM(IIF(kind = 'house', lost, 0)), 0) AS house, COUNT(*) - COUNT(lost) AS unknown FROM (
+          SELECT kind, (cost * -quantity + 500) / 1000 AS lost FROM stock_movements
+            WHERE created_at >= ? AND created_at < ? AND currency = ? AND kind <> 'sale' AND kind IN ('waste', 'house') AND refund_line_id IS NULL)`, params),
+      // What came back damaged was taken off the cost of what was sold, so it is a loss of the same size.
+      this.driver.all<{ lost: number; unknown: number }>(`${RETURNS} SELECT COALESCE(SUM(spent), 0) AS lost, COUNT(*) - COUNT(spent) AS unknown FROM returns WHERE damaged = 1`, params),
     ]);
     const total = sum(products);
     const parts = marks.slice(1).map((): Sold => NOTHING);
@@ -130,7 +158,7 @@ export class Reports {
     }
     const categories = [...new Set(products.map((product) => product.categoryId))].map((id) => ({ id, ...sum(products.filter((product) => product.categoryId === id)) }));
     return {
-      ...total, ...counts!, parts, products, people, methods, currencies: currencies.map((row) => row.currency),
+      ...total, ...counts!, expenses, waste: losses!.waste + broken!.lost, house: losses!.house, lossesUnknown: losses!.unknown + broken!.unknown, parts, products, people, customers, methods, currencies: currencies.map((row) => row.currency),
       categories: categories.sort((a, b) => b.total - a.total),
       rounding: methods.reduce((all, one) => all + one.amount, 0) - total.total,
     };

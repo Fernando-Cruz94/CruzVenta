@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isDiscountValid, isSaleValid, saleAmounts, MAX_QUANTITY, QUANTITY_SCALE, stockQuantity, type Discount, type Presentation, type Product, type Tax } from "@cruzventa/core";
-import type { OpenLine, OpenSale } from "@cruzventa/db";
+import { cleanNote, isDiscountValid, isSaleValid, saleAmounts, MAX_QUANTITY, QUANTITY_SCALE, stockQuantity, type Discount, type Presentation, type Product, type Tax } from "@cruzventa/core";
+import type { OpenLine, OpenSale, SaleCustomer } from "@cruzventa/db";
 import { useApp } from "../context.tsx";
 
 const newSale = (others: OpenSale[]): OpenSale => {
   let slot = 1;
   while (others.some((sale) => sale.slot === slot)) slot++;
-  return { id: crypto.randomUUID(), slot, lines: [], discount: null };
+  return { id: crypto.randomUUID(), slot, lines: [], discount: null, customer: null, note: "" };
 };
 
 /** How much of a product a sale takes out, in all its presentations. */
@@ -78,6 +78,15 @@ export function useOpenSales() {
     if (now) put(now.sales.map((sale) => (sale.id === id ? { ...sale, discount } : sale)), now.activeId);
   }, [store, put]);
 
+  /** An empty sale can already belong to somebody. */
+  const setInfo = useCallback(async (id: string, customer: SaleCustomer | null, note: string) => {
+    const sale = latest.current?.sales.find((one) => one.id === id);
+    if (!sale) return;
+    await store.sales.setInfo({ id, slot: sale.slot, customer, note });
+    const now = latest.current;
+    if (now) put(now.sales.map((one) => (one.id === id ? { ...one, customer, note: cleanNote(note) } : one)), now.activeId);
+  }, [store, put]);
+
   const addProduct = useCallback((product: Product, tax: Tax | undefined, presentation: Presentation | null) => change((lines) => {
     const isSame = (line: OpenLine) => line.productId === product.id && line.presentationId === (presentation?.id ?? null);
     if (lines.some(isSame)) {
@@ -105,7 +114,7 @@ export function useOpenSales() {
   /** Goes to an empty sale, making one only when there is none. */
   const start = useCallback(() => {
     const sales = latest.current?.sales ?? [];
-    const sale = sales.find((s) => !s.lines.length) ?? newSale(sales);
+    const sale = sales.find((s) => !s.lines.length && !s.customer && !s.note) ?? newSale(sales);
     put(sales.includes(sale) ? sales : [...sales, sale].sort((a, b) => a.slot - b.slot), sale.id);
   }, [put]);
 
@@ -116,5 +125,5 @@ export function useOpenSales() {
     put(sales, sales[0]!.id);
   }, [put]);
 
-  return { sales: state?.sales ?? null, active, failed, load, addProduct, addFree, setQuantity, setDiscount, pick, start, drop };
+  return { sales: state?.sales ?? null, active, failed, load, addProduct, addFree, setQuantity, setDiscount, setInfo, pick, start, drop };
 }

@@ -7,10 +7,11 @@ import type { SharedFile } from "./platform.ts";
 export type TicketRow =
   | { kind: "text"; text: string; big?: boolean; bold?: boolean; center?: boolean }
   | { kind: "pair"; left: string; right: string; bold?: boolean }
-  | { kind: "rule" };
+  | { kind: "rule" }
+  | { kind: "logo"; image: HTMLImageElement };
 
 /** What the customer takes. It says what was charged, and that it is not a tax invoice. */
-export function ticketRows(sale: SaleDetail, business: Business, t: Translate, dateTime: (iso: string) => string): TicketRow[] {
+export function ticketRows(sale: SaleDetail, business: Business, t: Translate, dateTime: (iso: string) => string, logo: HTMLImageElement | null = null): TicketRow[] {
   const format = business.numberFormat;
   const money = (amount: number, code = sale.baseCurrency) => formatMoney(amount, code, format, code === sale.baseCurrency ? sale.secondCurrency : sale.baseCurrency);
   const center = (text: string, more: { big?: boolean; bold?: boolean } = {}): TicketRow[] => (text ? [{ kind: "text", text, center: true, ...more }] : []);
@@ -18,11 +19,12 @@ export function ticketRows(sale: SaleDetail, business: Business, t: Translate, d
   const rule: TicketRow = { kind: "rule" };
   const usesSecond = sale.payments.some((payment) => payment.currency !== sale.baseCurrency);
   return [
-    ...center(business.name, { big: true, bold: true }), ...center(business.phone), ...center(business.address),
+    ...(logo ? [{ kind: "logo" as const, image: logo }] : []), ...center(business.name, { big: true, bold: true }), ...center(business.phone), ...center(business.address),
     rule,
     { kind: "text", text: t("ticket_title"), bold: true },
     pair(t("sale_number", { number: sale.number }), dateTime(sale.createdAt)),
     ...(sale.by ? [{ kind: "text" as const, text: t("ticket_served", { name: sale.by }) }] : []),
+    ...(sale.customer ? [{ kind: "text" as const, text: t("ticket_customer", { name: sale.customer.name }) }] : []),
     ...(sale.cancelled ? center(t("ticket_cancelled"), { big: true, bold: true }) : []),
     rule,
     ...sale.lines.flatMap((line): TicketRow[] => [
@@ -48,6 +50,21 @@ export const ticketText = (rows: readonly TicketRow[]): string =>
 const WIDTH = 384;
 const MARGIN = 20;
 const GAP = 12;
+const LOGO_HEIGHT = 110;
+
+/** Ready to be drawn. A logo that cannot be read never leaves a sale without its ticket. */
+export async function loadLogo(data: string | null): Promise<HTMLImageElement | null> {
+  if (!data) return null;
+  const image = new Image();
+  image.src = data;
+  try {
+    await image.decode();
+    return image;
+  } catch (error) {
+    console.warn(error);
+    return null;
+  }
+}
 /** Canvas sides longer than this fail on some devices. */
 const LONGEST = 16_000;
 
@@ -87,6 +104,14 @@ export function drawTicket(rows: readonly TicketRow[]): HTMLCanvasElement {
       const at = y + GAP / 2;
       paint.push(() => context.fillRect(MARGIN, at, WIDTH - 2 * MARGIN, 1));
       y += GAP + 1;
+      continue;
+    }
+    if (row.kind === "logo") {
+      const { naturalWidth, naturalHeight } = row.image;
+      const scale = Math.min((WIDTH - 2 * MARGIN) / naturalWidth, LOGO_HEIGHT / naturalHeight);
+      const [width, height, at] = [naturalWidth * scale, naturalHeight * scale, y];
+      paint.push(() => context.drawImage(row.image, (WIDTH - width) / 2, at, width, height));
+      y += height + GAP;
       continue;
     }
     const size = row.kind === "text" && row.big ? 21 : row.kind === "pair" && row.bold ? 19 : 15;

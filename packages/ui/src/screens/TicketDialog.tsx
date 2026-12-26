@@ -5,16 +5,24 @@ import { Modal } from "../components.tsx";
 import { useApp } from "../context.tsx";
 import type { MessageKey } from "../i18n/index.ts";
 import type { SharedFile } from "../platform.ts";
-import { drawTicket, ticketImage, ticketPdf, ticketRows, ticketText } from "../ticket.ts";
+import { drawTicket, loadLogo, ticketImage, ticketPdf, ticketRows, ticketText } from "../ticket.ts";
 
 /** Shows the ticket exactly as it will be sent. */
 export function TicketDialog({ sale, onClose }: { sale: SaleDetail; onClose(): void }) {
-  const { platform, business, t, notify } = useApp();
+  const { platform, business, logo, t, notify } = useApp();
   const { dateTime } = useDates();
   const [working, setWorking] = useState(false);
-  const rows = useMemo(() => ticketRows(sale, business, t, dateTime), [sale, business, t, dateTime]);
+  /** Undefined until the logo is ready. */
+  const [image, setImage] = useState<HTMLImageElement | null | undefined>(undefined);
+  useEffect(() => {
+    let current = true;
+    void loadLogo(logo).then((found) => { if (current) setImage(found); });
+    return () => { current = false; };
+  }, [logo]);
+  const rows = useMemo(() => (image === undefined ? null : ticketRows(sale, business, t, dateTime, image)), [sale, business, t, dateTime, image]);
   const [picture, setPicture] = useState<{ canvas: HTMLCanvasElement; url: string } | null>(null);
   useEffect(() => {
+    if (!rows) return;
     try {
       const canvas = drawTicket(rows);
       setPicture({ canvas, url: canvas.toDataURL("image/png") });
@@ -42,7 +50,7 @@ export function TicketDialog({ sale, onClose }: { sale: SaleDetail; onClose(): v
   const action = (label: MessageKey, onClick: () => Promise<void>) => <button type="button" className="button" aria-disabled={working} onClick={() => void onClick()}>{t(label)}</button>;
   return (
     <Modal title={t("ticket")} onClose={onClose}>
-      <div className="ticket-paper">{picture && <img src={picture.url} alt={ticketText(rows)} />}</div>
+      <div className="ticket-paper">{picture && rows && <img src={picture.url} alt={ticketText(rows)} />}</div>
       <div className="ticket-actions">
         {files.share && action("ticket_share_image", () => send(ticketImage, files.share!))}
         {files.share && action("ticket_share_pdf", () => send(ticketPdf, files.share!))}

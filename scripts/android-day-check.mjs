@@ -48,7 +48,8 @@ await check("Android day check", async () => {
     adb("install", "-r", apk);
     await wait(1000);
     await open();
-    assert.match(shell(`run-as ${pkg} ls databases`), /cruzventa-before-v6-from-v5-/);
+    await button("Inicio").waitFor();
+    assert.match(shell(`run-as ${pkg} ls databases`), /cruzventa-before-v\d+-from-v\d+-/);
   }
 
   // Card for all of it

@@ -4,6 +4,7 @@ import { useDates } from "../backup.ts";
 import { Modal } from "../components.tsx";
 import { useApp } from "../context.tsx";
 import type { MovementReason } from "@cruzventa/core";
+import { ExpenseDialog } from "./BillDialogs.tsx";
 import { CashCount } from "./CashCount.tsx";
 import { CopyReminder, ForgottenShift } from "./Notices.tsx";
 import { ExchangeDialog, MovementDialog, OpenShiftDialog, reasonKey, useMoney } from "./ShiftDialogs.tsx";
@@ -12,11 +13,11 @@ const PAGE = 30;
 
 /** The drawer: the open shift, its movements and the counts already finished. */
 export function Cash() {
-  const { store, business, shift, t, notify, allow } = useApp();
+  const { store, business, shift, t, notify, allow, uses } = useApp();
   const { dateTime } = useDates();
   const [data, setData] = useState<{ movements: CashMovement[]; closed: ClosedShift[]; total: number } | null>(null);
   const [failed, setFailed] = useState(false);
-  const [dialog, setDialog] = useState<"open" | "in" | "out" | "exchange" | null>(null);
+  const [dialog, setDialog] = useState<"open" | "in" | "out" | "exchange" | "expense" | null>(null);
   const [counting, setCounting] = useState(false);
   const [report, setReport] = useState<{ report: Report; isNew: boolean } | null>(null);
   const shiftId = shift?.id;
@@ -101,7 +102,8 @@ export function Cash() {
         )}
       </div>
       {dialog === "open" && <OpenShiftDialog onClose={() => setDialog(null)} onOpened={saved} />}
-      {(dialog === "in" || dialog === "out") && <MovementDialog kind={dialog} onClose={() => setDialog(null)} onSaved={saved} />}
+      {(dialog === "in" || dialog === "out") && <MovementDialog kind={dialog} onClose={() => setDialog(null)} onSaved={saved} onExpense={uses("bills") ? () => setDialog("expense") : undefined} />}
+      {dialog === "expense" && <ExpenseDialog fromDrawer onClose={() => setDialog(null)} onSaved={saved} onOtherReason={() => setDialog("out")} />}
       {dialog === "exchange" && <ExchangeDialog onClose={() => setDialog(null)} onSaved={saved} />}
       {report && (
         <Modal wide title={report.isNew ? t("cut_done") : t("shift_number", { number: report.report.number })} onClose={() => setReport(null)}>

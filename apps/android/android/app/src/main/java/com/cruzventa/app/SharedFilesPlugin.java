@@ -23,7 +23,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
-/** Sends or keeps a ticket when the person asks for it. It only reaches files of its own folder. */
+/** Sends or keeps a ticket or a table when the person asks for it. It only reaches files of its own folder. */
 @CapacitorPlugin(name = "SharedFiles")
 public class SharedFilesPlugin extends Plugin {
 
@@ -31,7 +31,7 @@ public class SharedFilesPlugin extends Plugin {
 
     private File file(PluginCall call) throws IOException {
         String name = call.getString("name", "");
-        if (name == null || !name.matches("[\\p{L}\\p{N} _-]{1,120}\\.(pdf|png)")) throw new IOException("Unknown file");
+        if (name == null || !name.matches("[\\p{L}\\p{N} _-]{1,120}\\.(pdf|png|xlsx)")) throw new IOException("Unknown file");
         File folder = new File(getContext().getCacheDir(), "tickets");
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("There is no place for the file");
         return new File(folder, name);

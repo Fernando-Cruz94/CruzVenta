@@ -1,6 +1,32 @@
 # Changelog
 
-## Unreleased (0.0.2)
+## Unreleased (0.0.3)
+
+### Added
+- Suppliers, with what was bought from each one and what is owed.
+- Purchases with several products, by box or unit, in either currency. They raise the stock and update the cost, and an unfinished one survives a power cut.
+- Expenses with a category, also from the money out screen of the drawer. Expenses written down before are kept.
+- Accounts payable: pay all, a part or later, from the drawer or elsewhere, with a due date and a warning on the start screen.
+- A notice when a cost goes up, with the price that would keep the profit. Nothing changes without confirmation.
+- Monthly reminders for expenses that repeat.
+- Supplier comparison for each product.
+- Real profit in the reports: sales minus cost, expenses, waste and own use.
+- Purchases, expenses and payments can be undone, never erased.
+- Customers with phone, notes and everything they bought. Choosing one while selling is optional.
+- A note on the sale that only the business sees. The name of the customer is on the ticket.
+- Sales by customer in the reports.
+- Sales, purchases and expenses, products and customers can be exported to Excel, with numbers that can be added up.
+- Products can be imported from Excel: a template, a preview with new prices and rows to fix, and a safety copy before saving. Everything is saved or nothing is.
+- Logo of the business in the menu, on the PIN screen and on the ticket.
+- Eight main colors, all readable in the light and dark themes.
+- Parts of the program that a business does not use can be hidden: stock, purchases and expenses, customers, card and transfer, and Excel. Their data is kept.
+- Templates to start with: the country suggests the currencies and the sales tax, and the kind of shop adds categories. Everything can be changed later.
+- The language can be chosen on the first screen.
+
+### Fixed
+- On Android, opening the app while the system restarts it after an update could show that the data could not be opened. It now waits and tries again.
+
+## 0.0.2
 
 ### Added
 - Stock for the products you choose. Every sale takes it out in the same step, and a product that ran out can still be sold.

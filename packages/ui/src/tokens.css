@@ -45,3 +45,21 @@
   --danger-soft: #4a201c;
   --veil: rgb(0 0 0 / 0.65);
 }
+
+/* The color each business chooses. A test checks that all of them can be read. */
+[data-brand="navy"] { --primary: #1a2f5f; --soft: #dbe3f3; }
+[data-brand="blue"] { --primary: #0b5c9e; --soft: #d6e7f6; }
+[data-brand="teal"] { --primary: #0b6459; --soft: #d3ebe7; }
+[data-brand="green"] { --primary: #2b6320; --soft: #dcecd6; }
+[data-brand="wine"] { --primary: #8a1f3c; --soft: #f6dde3; }
+[data-brand="orange"] { --primary: #96410c; --soft: #fae3d4; }
+[data-brand="plum"] { --primary: #5e3a85; --soft: #e8def3; }
+[data-brand="graphite"] { --primary: #333f50; --soft: #dfe4eb; }
+[data-theme="dark"][data-brand="navy"], [data-theme="dark"] [data-brand="navy"] { --primary: #9db9f5; --soft: #253559; }
+[data-theme="dark"][data-brand="blue"], [data-theme="dark"] [data-brand="blue"] { --primary: #8cc4f7; --soft: #1b3d5c; }
+[data-theme="dark"][data-brand="teal"], [data-theme="dark"] [data-brand="teal"] { --primary: #7fd4c6; --soft: #17433f; }
+[data-theme="dark"][data-brand="green"], [data-theme="dark"] [data-brand="green"] { --primary: #a0d690; --soft: #28421f; }
+[data-theme="dark"][data-brand="wine"], [data-theme="dark"] [data-brand="wine"] { --primary: #f5a9bb; --soft: #552434; }
+[data-theme="dark"][data-brand="orange"], [data-theme="dark"] [data-brand="orange"] { --primary: #f7b78c; --soft: #55301a; }
+[data-theme="dark"][data-brand="plum"], [data-theme="dark"] [data-brand="plum"] { --primary: #cdb0f2; --soft: #402c5a; }
+[data-theme="dark"][data-brand="graphite"], [data-theme="dark"] [data-brand="graphite"] { --primary: #c0cad8; --soft: #343f50; }

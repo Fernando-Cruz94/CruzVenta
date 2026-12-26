@@ -17,7 +17,7 @@ export function Pay({ sale, total, onClose, onNext, onChanged }: {
   /** The prices are not the ones on screen any more. */
   onChanged(): void;
 }) {
-  const { store, business, t, notify } = useApp();
+  const { store, business, uses, t, notify } = useApp();
   const { saving, run } = useSaving();
   const { baseCurrency, secondCurrency, numberFormat: format } = business;
   /** What was already given, when it is paid in several ways. */
@@ -147,7 +147,7 @@ export function Pay({ sale, total, onClose, onNext, onChanged }: {
             {exact !== null && <p className="pay-left"><b>{t("pay_left", { amount: money(exact, currency) })}</b></p>}
           </div>
         )}
-        {total > 0 && <Segments label={t("pay_with")} value={method} options={METHODS.map((value) => ({ value, label: t(`method_${value}`) }))} onPick={(value) => choose(value, isCash ? currency : baseCurrency)} />}
+        {total > 0 && uses("cards") && <Segments label={t("pay_with")} value={method} options={METHODS.map((value) => ({ value, label: t(`method_${value}`) }))} onPick={(value) => choose(value, isCash ? currency : baseCurrency)} />}
         {secondCurrency && <Segments label={t("pay_in")} value={currency} options={currencies} onPick={(code) => choose(method, code)} />}
         {isCash && (
           <div className="bills">

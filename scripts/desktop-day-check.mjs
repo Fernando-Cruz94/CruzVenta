@@ -251,7 +251,7 @@ await check("Day check", async () => {
   await shot("102-home-owner");
   await button("Reportes").click();
   await figure("Vendido", "C$ 105.00");
-  await figure("Ganancia", "C$ 20.00");
+  await figure("Ganancia real", "C$ 20.00");
   await text("C$ 5.00 se vendieron sin costo anotado");
   await page.locator(".detail-row", { hasText: "Canceladas" }).getByText("1", { exact: true }).waitFor();
   await reportRow("Café 1 lb", "C$ 100.00");
@@ -268,7 +268,7 @@ await check("Day check", async () => {
   await shot("104-report-days");
   await checkTouch();
   await button("Ayer").click();
-  await text("No hubo ventas en estas fechas.");
+  await text("No hubo ventas ni gastos en estas fechas.");
   await button("Elegir").click();
   await field("Desde").fill("2026-02-02");
   await field("Hasta").fill("2026-01-01");
