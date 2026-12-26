@@ -13,11 +13,13 @@ import { StoreError } from "./errors.ts";
 import { Expiry } from "./expiry.ts";
 import { Exports } from "./exports.ts";
 import { ProductImport } from "./imports.ts";
+import { Orders } from "./orders.ts";
+import { Points } from "./points.ts";
 import { Prices } from "./prices.ts";
 import { Refunds } from "./refunds.ts";
 import { Reports } from "./reports.ts";
 import { Sales } from "./sales.ts";
-import { costOf, escapeLike, forgetCounted, insertRow, marks, moveStock, startTracking, stockOf } from "./rows.ts";
+import { costOf, escapeLike, forgetCounted, insertRow, marks, moveStock, reservedOf, startTracking, stockOf } from "./rows.ts";
 import { migrate } from "./schema.ts";
 import { Stock } from "./stock.ts";
 import { Variants } from "./variants.ts";
@@ -59,10 +61,10 @@ export interface Found {
 }
 
 const PRODUCT_COLUMNS = `p.id, p.name, p.code, p.category_id AS categoryId, p.tax_id AS taxId, ${costOf("p")} AS cost, p.price,
-  p.unit, p.min_stock AS minStock, CASE p.tracked WHEN 1 THEN ${stockOf("p.id")} END AS stock,
+  p.unit, p.min_stock AS minStock, CASE p.tracked WHEN 1 THEN ${stockOf("p.id")} END AS stock, ${reservedOf("p.id")} AS reserved,
   (SELECT COUNT(*) FROM product_presentations v WHERE v.product_id = p.id AND v.deleted_at IS NULL) AS presentationCount,
   p.group_id AS groupId, p.variant_first || COALESCE(' · ' || NULLIF(p.variant_second, ''), '') AS variant, (SELECT COUNT(*) FROM combo_items i WHERE i.combo_id = p.id) AS comboCount,
-  (SELECT MIN(MAX(0, ${stockOf("x.id")}) / i.quantity) * 1000 FROM combo_items i JOIN products x ON x.id = i.product_id AND x.tracked = 1 WHERE i.combo_id = p.id) AS comboLeft,
+  (SELECT MIN(MAX(0, ${stockOf("x.id")} - ${reservedOf("x.id")}) / i.quantity) * 1000 FROM combo_items i JOIN products x ON x.id = i.product_id AND x.tracked = 1 WHERE i.combo_id = p.id) AS comboLeft,
   f.version AS photoVersion FROM products p LEFT JOIN product_photos f ON f.product_id = p.id`;
 
 const PRESENTATION_COLUMNS = `id, name, units, price, code FROM product_presentations`;
@@ -82,6 +84,8 @@ export class Store {
   readonly combos: Combos;
   readonly variants: Variants;
   readonly expiry: Expiry;
+  readonly orders: Orders;
+  readonly points: Points;
   private readonly driver: SqlDriver;
   private readonly deviceId: string;
 
@@ -94,8 +98,10 @@ export class Store {
     this.combos = new Combos(driver, deviceId, this.access, getProduct);
     this.variants = new Variants(driver, deviceId, this.access, getProduct);
     this.expiry = new Expiry(driver, deviceId, this.access);
-    this.sales = new Sales(driver, deviceId, this.access, this.prices, this.combos, () => this.getBusiness());
-    this.refunds = new Refunds(driver, deviceId, this.access, () => this.getBusiness(), (id) => this.sales.get(id));
+    this.points = new Points(driver, deviceId, this.access, () => this.getBusiness());
+    this.sales = new Sales(driver, deviceId, this.access, this.prices, this.combos, this.points, () => this.getBusiness());
+    this.orders = new Orders(driver, deviceId, this.access, this.sales, this.combos, () => this.getBusiness());
+    this.refunds = new Refunds(driver, deviceId, this.access, this.points, () => this.getBusiness(), (id) => this.sales.get(id));
     this.reports = new Reports(driver, this.access);
     this.bills = new Bills(driver, deviceId, this.access, () => this.getBusiness());
     this.customers = new Customers(driver, deviceId, this.access);
@@ -132,14 +138,15 @@ export class Store {
   // Business
 
   async getBusiness(): Promise<Business | null> {
-    const rows = await this.driver.all<Omit<Business, "pricesIncludeTax" | "color" | "modulesOff"> & { pricesIncludeTax: number; numberFormat: NumberFormat; color: string; modulesOff: string }>(
+    const rows = await this.driver.all<Omit<Business, "pricesIncludeTax" | "color" | "modulesOff" | "points"> & { per: number | null; value: number | null; pricesIncludeTax: number; numberFormat: NumberFormat; color: string; modulesOff: string }>(
       `SELECT id, name, phone, address, base_currency AS baseCurrency, second_currency AS secondCurrency,
         exchange_rate AS exchangeRate, number_format AS numberFormat, prices_include_tax AS pricesIncludeTax,
-        cash_rounding AS cashRounding, ticket_message AS ticketMessage, color, modules_off AS modulesOff,
+        cash_rounding AS cashRounding, ticket_message AS ticketMessage, color, modules_off AS modulesOff, points_per AS per, point_value AS value,
         updated_at AS updatedAt FROM business WHERE deleted_at IS NULL LIMIT 1`,
     );
-    const row = rows[0];
-    return row ? { ...row, pricesIncludeTax: row.pricesIncludeTax === 1, color: readBrandColor(row.color), modulesOff: readModules(row.modulesOff) } : null;
+    if (!rows[0]) return null;
+    const { per, value, ...row } = rows[0];
+    return { ...row, points: per && value ? { per, value } : null, pricesIncludeTax: row.pricesIncludeTax === 1, color: readBrandColor(row.color), modulesOff: readModules(row.modulesOff) };
   }
 
   /** Apart from the rest: it is big, and the business is read with every sale. */
@@ -176,6 +183,8 @@ export class Store {
     const current = await this.getBusiness();
     let repricing: Statement[] = [];
     if (current && current.baseCurrency !== input.baseCurrency) {
+      // What was agreed with a customer, and the money received, are in the currency before.
+      if ((await this.driver.all(`SELECT 1 FROM orders WHERE state = 'open' LIMIT 1`)).length) throw new StoreError("orders_open");
       if (!options.keepPriceNumbers && (await this.hasPrices())) throw new StoreError("currency_change");
       repricing = await this.repricing(current.baseCurrency, input.baseCurrency);
     }
@@ -231,6 +240,9 @@ export class Store {
     }
     const scaled = (column: string) => (shift > 0 ? `${column} * ${factor}` : `(${column} + ${factor / 2}) / ${factor}`);
     return [{
+      // The rule stays only if a point is still worth less than what earns it.
+      sql: `UPDATE business SET points_per = MAX(2, ${scaled("points_per")}), point_value = MAX(1, ${scaled("point_value")}) WHERE points_per IS NOT NULL`,
+    }, {
       sql: `UPDATE products SET cost = ${scaled("cost")}, price = ${scaled("price")}, updated_at = ?, device_id = ?`,
       params: [this.now(), this.deviceId],
     }, {
@@ -516,7 +528,7 @@ export class Store {
     const stock = stockOf("p.id");
     return {
       where: `WHERE p.deleted_at IS NULL${categoryId ? " AND p.category_id = ?" : ""}${found.sql}${
-        low ? ` AND p.tracked = 1 AND ${stock} <= COALESCE(p.min_stock, 0)` : ""}${stocked ? " AND NOT EXISTS (SELECT 1 FROM combo_items i WHERE i.combo_id = p.id)" : ""}`,
+        low ? ` AND p.tracked = 1 AND ${stock} - ${reservedOf("p.id")} <= COALESCE(p.min_stock, 0)` : ""}${stocked ? " AND NOT EXISTS (SELECT 1 FROM combo_items i WHERE i.combo_id = p.id)" : ""}`,
       params: [...(categoryId ? [categoryId] : []), ...found.params],
     };
   }

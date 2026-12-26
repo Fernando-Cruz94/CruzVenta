@@ -4,7 +4,7 @@ import {
 import type { Access } from "./access.ts";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
-import { expiryRow, forgetCounted, insertRow, moveStock, saveOnce, settleExpiry, startTracking, stockOf } from "./rows.ts";
+import { expiryRow, forgetCounted, insertRow, marks, moveStock, reservedOf, saveOnce, settleExpiry, startTracking, stockOf } from "./rows.ts";
 
 export interface StockMovement {
   id: string;
@@ -83,6 +83,13 @@ export class Stock {
     if (!productIds.length) return new Map();
     const rows = await this.driver.all<{ id: string; stock: number }>(
       `SELECT p.id, ${stockOf("p.id")} AS stock FROM products p WHERE p.tracked = 1 AND p.id IN (${productIds.map(() => "?").join(", ")})`, [...productIds]);
+    return new Map(rows.map((row) => [row.id, row.stock]));
+  }
+
+  /** The same without what is kept aside for somebody: what can be sold. */
+  async available(productIds: readonly string[]): Promise<Map<string, number>> {
+    if (!productIds.length) return new Map();
+    const rows = await this.driver.all<{ id: string; stock: number }>(`SELECT p.id, ${stockOf("p.id")} - ${reservedOf("p.id")} AS stock FROM products p WHERE p.tracked = 1 AND p.id IN (${marks(productIds)})`, [...productIds]);
     return new Map(rows.map((row) => [row.id, row.stock]));
   }
 

@@ -15,6 +15,12 @@
 - Labels with bar codes, in three sizes, for an ordinary printer. Products without a code can get one.
 - Catalog as a PDF with photos and prices, to share or print.
 - Expiry dates, variants and combos, and labels and catalog can be hidden.
+- Quotes, orders and layaways: a sale can be kept for later with its prices. Orders and layaways set the products aside and receive payments in advance, and the products are delivered when they are completely paid.
+- Each one can be shared as an image or a PDF, with the payments and what is left.
+- The start screen says which orders have to be delivered and which layaways are past their last day.
+- The count of the drawer shows the payments received in advance and the ones given back.
+- Points for customers: what earns one and what it is worth are decided by the shop. They can be used to pay less, and returns correct them.
+- What is set aside is shown apart in the stock and is not offered for sale.
 
 ### Fixed
 - A message on screen no longer blocks the button under it.

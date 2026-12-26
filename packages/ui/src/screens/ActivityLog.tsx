@@ -26,7 +26,8 @@ function useActivityText() {
       : kind === "stock" ? [name, t(`move_${detail.move}` as MessageKey), detail.move === "adjust" || detail.move === "initial"
         ? t("activity_left", { amount: quantity.show(detail.quantity!, detail.unit as Unit) }) : quantity.show(detail.quantity!, detail.unit as Unit)]
         : kind === "import" ? [t("activity_import_detail", { created, changed })] : kind === "export" ? [t(`export_${what as ExportKind}`)]
-          : [number !== null && (kind.startsWith("shift") ? t("shift_number", { number }) : t("sale_number", { number })), name, show(amount)];
+          : kind === "points_changed" ? [name, `${detail.quantity! > 0 ? "+" : ""}${detail.quantity}`]
+          : [number !== null && (kind.startsWith("shift") ? t("shift_number", { number }) : kind.startsWith("order") ? t("order_number", { number }) : t("sale_number", { number })), name, show(amount)];
     return [t(`activity_${kind}`), ...parts].filter(Boolean).join(" · ");
   };
 }

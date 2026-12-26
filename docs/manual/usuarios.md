@@ -14,14 +14,14 @@ Si atiendes solo, no necesitas esto. Mientras el PIN no esté activado, cualquie
 2. Marca lo que podrá hacer además de vender.
 3. Escribe un PIN para esa persona y guarda.
 
-Un cajero siempre puede vender, cobrar, abrir el turno, anotar entradas y hacer el corte. Tú decides si también puede:
+Un cajero siempre puede vender, cobrar, abrir el turno, anotar entradas, hacer el corte, guardar pedidos y apartados, y recibir abonos. Tú decides si también puede:
 
 - crear y cambiar productos, precios, tallas, combos y códigos;
 - mover y contar el inventario, y anotar vencimientos;
 - sacar dinero de la caja y cambiar moneda;
 - ver costos y reportes, y anotar compras y gastos. Sin este permiso, en **Inicio** solo ve cuántas ventas hubo, no el dinero.
 
-Cancelar o devolver una venta, hacer un descuento, quitar un cliente, exportar o importar en Excel, cambiar promociones o listas de precios y entrar a los ajustes siempre necesita al dueño.
+Cancelar o devolver una venta, devolver un abono, hacer un descuento, quitar un cliente, exportar o importar en Excel, cambiar promociones, listas de precios o puntos y entrar a los ajustes siempre necesita al dueño.
 
 El cajero sí puede usar **Precio libre**, para no detener una venta. Queda anotado quién cobró cada venta.
 
@@ -50,7 +50,7 @@ Si perdiste el papel pero todavía entras, toca **Nuevo código de recuperación
 
 ## Registro de actividad
 
-Muestra quién hizo cada cosa y cuándo: cobros, descuentos, cancelaciones, devoluciones, cambios de precio, inventario, caja, cortes y usuarios. Puedes ver a una sola persona. Nadie puede borrarlo.
+Muestra quién hizo cada cosa y cuándo: cobros, descuentos, cancelaciones, devoluciones, cambios de precio, inventario, caja, cortes, pedidos, apartados, puntos y usuarios. Puedes ver a una sola persona. Nadie puede borrarlo.
 
 Lo que hiciste con versiones anteriores no aparece, y lo que se hace con el PIN desactivado aparece sin nombre.
 

@@ -16,9 +16,13 @@ Si tienes muchos productos, es más rápido empezar con un conteo: marca **Inclu
 
 Aparece **Agotado** en rojo, pero CruzVenta **te deja vender**: a veces el producto está en el estante y falta anotarlo. Por eso puedes ver un número menor que cero. Significa que se vendió más de lo anotado. Corrígelo o cuéntalo.
 
+## Lo que está separado
+
+Los pedidos y los apartados separan productos. Siguen en la tienda y cuentan en el inventario, pero ya no están disponibles para otra persona: en **Vender** no se incluyen. Aquí aparecen como **Separado**. Al contar, cuéntalos también. Más en [Cotizaciones, pedidos y apartados](pedidos-y-apartados.md).
+
 ## Por acabarse
 
-En el producto, escribe un número en **Avisar cuando queden**. Al llegar a él, aparece en **Inventario**, en la lista **Por acabarse**. Los agotados aparecen siempre.
+En el producto, escribe un número en **Avisar cuando queden**. Al llegar a él, aparece en **Inventario**, en la lista **Por acabarse**. Lo separado no cuenta como disponible. Los agotados aparecen siempre.
 
 ## Llegó mercancía
 

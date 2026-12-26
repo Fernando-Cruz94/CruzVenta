@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import type { SaleDetail } from "@cruzventa/db";
+import type { OrderDetail, SaleDetail } from "@cruzventa/db";
 import { fileText, useDates } from "../backup.ts";
 import { Modal } from "../components.tsx";
 import { useApp } from "../context.tsx";
 import type { MessageKey } from "../i18n/index.ts";
 import type { SharedFile } from "../platform.ts";
-import { drawTicket, loadLogo, ticketImage, ticketPdf, ticketRows, ticketText } from "../ticket.ts";
+import { useOrderText } from "./OrderDialogs.tsx";
+import { drawTicket, loadLogo, orderRows, ticketImage, ticketPdf, ticketRows, ticketText } from "../ticket.ts";
 
-/** Shows the ticket exactly as it will be sent. */
-export function TicketDialog({ sale, onClose }: { sale: SaleDetail; onClose(): void }) {
+/** Shows the ticket of a sale, or the paper of an order, exactly as it will be sent. */
+export function TicketDialog({ sale, order, onClose }: ({ sale: SaleDetail; order?: undefined } | { order: OrderDetail; sale?: undefined }) & { onClose(): void }) {
   const { platform, business, logo, t, notify } = useApp();
   const { dateTime } = useDates();
+  const orderText = useOrderText();
+  const title = order ? orderText.name(order) : t("ticket");
+  const until = order ? orderText.day(order) : "";
   const [working, setWorking] = useState(false);
   /** Undefined until the logo is ready. */
   const [image, setImage] = useState<HTMLImageElement | null | undefined>(undefined);
@@ -19,7 +23,7 @@ export function TicketDialog({ sale, onClose }: { sale: SaleDetail; onClose(): v
     void loadLogo(logo).then((found) => { if (current) setImage(found); });
     return () => { current = false; };
   }, [logo]);
-  const rows = useMemo(() => (image === undefined ? null : ticketRows(sale, business, t, dateTime, image)), [sale, business, t, dateTime, image]);
+  const rows = useMemo(() => (image === undefined ? null : order ? orderRows(order, business, t, { dateTime, until }, image) : ticketRows(sale, business, t, dateTime, image)), [sale, order, until, business, t, dateTime, image]);
   const [picture, setPicture] = useState<{ canvas: HTMLCanvasElement; url: string } | null>(null);
   useEffect(() => {
     if (!rows) return;
@@ -31,7 +35,7 @@ export function TicketDialog({ sale, onClose }: { sale: SaleDetail; onClose(): v
       notify("ticket_failed", true);
     }
   }, [rows, notify]);
-  const name = fileText(t("ticket_file", { number: sale.number, business: business.name }));
+  const name = fileText(order ? `${title} ${business.name}` : t("ticket_file", { number: sale.number, business: business.name }));
 
   async function send(make: typeof ticketPdf, action: (file: SharedFile) => Promise<unknown>, good?: MessageKey) {
     if (!picture || working) return;
@@ -49,7 +53,7 @@ export function TicketDialog({ sale, onClose }: { sale: SaleDetail; onClose(): v
   const { files } = platform;
   const action = (label: MessageKey, onClick: () => Promise<void>) => <button type="button" className="button" aria-disabled={working} onClick={() => void onClick()}>{t(label)}</button>;
   return (
-    <Modal title={t("ticket")} onClose={onClose}>
+    <Modal title={title} onClose={onClose}>
       <div className="ticket-paper">{picture && rows && <img src={picture.url} alt={ticketText(rows)} />}</div>
       <div className="ticket-actions">
         {files.share && action("ticket_share_image", () => send(ticketImage, files.share!))}

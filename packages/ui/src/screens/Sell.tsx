@@ -1,12 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  discountAmount, dueInSecond, formatMoney, formatScaled, looksLikeBarcode, priceInList, QUANTITY_SCALE, sellsParts, TAX_DECIMALS,
+  discountAmount, dueInSecond, formatMoney, formatScaled, freeStock, looksLikeBarcode, ORDER_KINDS, pointsOff, priceInList, QUANTITY_SCALE, sellsParts, TAX_DECIMALS,
   type Business, type Category, type CategoryColor, type Presentation, type PricedLine, type PricedSale, type Product, type Tax,
 } from "@cruzventa/core";
 import type { ComboPart, OpenLine } from "@cruzventa/db";
 import { Icon } from "../components.tsx";
 import { useApp, useBack } from "../context.tsx";
-import { useSaving } from "../form.ts";
+import { staleReason, useSaving } from "../form.ts";
 import type { Translate } from "../i18n/index.ts";
 import { useProductList } from "../productList.ts";
 import { useQuantity } from "../quantity.ts";
@@ -15,7 +15,9 @@ import { CategoryBar } from "./CategoryBar.tsx";
 import { SaleInfoDialog } from "./CustomerDialogs.tsx";
 import { DiscountDialog } from "./DiscountDialog.tsx";
 import { takenBy, useOpenSales } from "./openSales.ts";
+import { OrderDialog, OrderForm } from "./OrderDialogs.tsx";
 import { Pay } from "./Pay.tsx";
+import { UsePointsDialog } from "./PointsDialogs.tsx";
 import { PriceListDialog } from "./PriceListDialogs.tsx";
 import { ProductPhoto } from "./ProductPhoto.tsx";
 import { OpenShiftDialog } from "./ShiftDialogs.tsx";
@@ -25,7 +27,7 @@ import { FreePriceDialog, lineName, PresentationChoice, QuantityDialog, QuickPro
 import { useStockText } from "./StockDialogs.tsx";
 import { VariantChoice } from "./VariantDialogs.tsx";
 
-type Dialog = { kind: "free" } | { kind: "product"; code?: string } | { kind: "choose"; product: Product } | { kind: "variant"; groupId: string } | { kind: "quantity"; line: OpenLine } | { kind: "pay" } | { kind: "shift" } | { kind: "discount" } | { kind: "info" } | { kind: "list" };
+type Dialog = { kind: "free" } | { kind: "product"; code?: string } | { kind: "choose"; product: Product } | { kind: "variant"; groupId: string } | { kind: "quantity"; line: OpenLine } | { kind: "pay" } | { kind: "shift" } | { kind: "discount" } | { kind: "info" } | { kind: "list" } | { kind: "keep" } | { kind: "kept"; id: string } | { kind: "points" };
 
 /** What there is of what is being sold, also inside the combos. */
 interface Levels {
@@ -40,7 +42,7 @@ export function Sell() {
   const hasStock = uses("stock");
   const hasExpiry = uses("expiry");
   const { text, categoryId, list, failed, load, scroller, end, search, pickCategory } = useProductList({ grouped: true });
-  const { sales, active, book, failed: salesFailed, load: loadSales, priceOf, setPriceList, addProduct, addFree, setQuantity, setDiscount, setInfo, pick, start, drop } = useOpenSales();
+  const { sales, active, book, failed: salesFailed, load: loadSales, priceOf, setPriceList, addProduct, addFree, setQuantity, setDiscount, setInfo, setPoints, pick, start, drop } = useOpenSales();
   const priced = useMemo(() => active && priceOf(active, book), [active, book, priceOf]);
   const priceList = book.lists.find((one) => one.id === active?.priceListId);
   const priceAt = (product: Product, presentation: Presentation | null) => {
@@ -71,7 +73,7 @@ export function Sell() {
       return true;
     }
     const lines = addProduct(product, taxes.get(product.taxId ?? ""), presentation ?? null);
-    const left = product.comboCount ? product.comboLeft : product.stock;
+    const left = product.comboCount ? product.comboLeft : freeStock(product);
     if (lines && hasStock && left !== null && (takenBy(lines, NO_LEVELS.combos).get(product.id) ?? 0) > left) notify("stock_short_added");
     return lines !== null;
   }, [addProduct, taxes, notify, hasStock]);
@@ -100,12 +102,22 @@ export function Sell() {
       const known = await store.combos.parts(ids);
       const combos = new Map(await Promise.all([...known.keys()].map(async (id) => [id, await store.combos.items(id)] as const)));
       const all = [...new Set([...ids, ...[...combos.values()].flatMap((parts) => parts.map((part) => part.productId))])];
-      const [left, expired] = await Promise.all([store.stock.levels(all), hasExpiry ? store.expiry.expired(all, writeDay(new Date())) : new Map<string, number>()]);
+      const [left, expired] = await Promise.all([store.stock.available(all), hasExpiry ? store.expiry.expired(all, writeDay(new Date())) : new Map<string, number>()]);
       return { left, combos, expired };
     }
     read().then((found) => { if (current) setLevels(found); }, console.error);
     return () => { current = false; };
   }, [store, wanted, list, hasStock, hasExpiry]);
+
+  // Read again after every sale, and when it belongs to somebody else.
+  const [balance, setBalance] = useState(0);
+  const customerId = active?.customer?.id;
+  const hasPoints = business.points !== null;
+  useEffect(() => {
+    let current = true;
+    (hasPoints && customerId ? store.points.balance(customerId) : Promise.resolve(0)).then((found) => { if (current) setBalance(found); }, console.error);
+    return () => { current = false; };
+  }, [store, hasPoints, customerId, active?.id]);
 
   /** Enter adds the product with that exact code, or the only one found. */
   async function onEnter(event: KeyboardEvent<HTMLInputElement>) {
@@ -141,7 +153,8 @@ export function Sell() {
 
   const gross = priced.total;
   const off = discountAmount(active.discount, gross);
-  const total = gross - off;
+  const used = pointsOff(active.customer ? active.points : 0, gross - off, business.points);
+  const total = gross - off - used.off;
   const money = (amount: number) => formatMoney(amount, business.baseCurrency, business.numberFormat, business.secondCurrency);
   const second = dueInSecond(total, business);
   const units = active.lines.reduce((sum, line) => sum + (sellsParts(line.unit) && !line.presentationId ? 1 : line.quantity / QUANTITY_SCALE), 0);
@@ -210,6 +223,15 @@ export function Sell() {
             <button type="button" className="button icon-only" aria-label={t("discount_remove")} onClick={() => void run(() => setDiscount(active.id, null))}><Icon name="close" /></button>
           </div>
         )}
+        {used.points > 0 ? (
+          <div className="row ticket-discount">
+            <span>{t("points_used", { points: used.points })}</span>
+            <b>−{money(used.off)}</b>
+            <button type="button" className="button icon-only" aria-label={t("points_unuse")} onClick={() => void run(() => setPoints(active.id, 0))}><Icon name="close" /></button>
+          </div>
+        ) : balance > 0 && active.lines.length > 0 && pointsOff(balance, gross - off, business.points).points > 0 && (
+          <button type="button" className="button sale-info" onClick={() => setDialog({ kind: "points" })}><span>{t("points_offer", { points: balance, amount: money(balance * business.points!.value) })}</span></button>
+        )}
         <div className="ticket-total" aria-live="polite">
           <span>{t("total")}</span>
           <b>{money(total)}</b>
@@ -218,8 +240,11 @@ export function Sell() {
             <button type="button" className="button" onClick={() => void allow("discount").then((yes) => { if (yes) setDialog({ kind: "discount" }); })}>{t("discount")}</button>
           )}
         </div>
-        <button type="button" className="button primary large" aria-disabled={!active.lines.length}
-          onClick={() => (active.lines.length ? setDialog({ kind: shift ? "pay" : "shift" }) : notify("sale_empty_warning"))}>{t("charge")}</button>
+        <div className="ticket-end">
+          {uses("orders") && active.lines.length > 0 && <button type="button" className="button keep" onClick={() => setDialog({ kind: "keep" })}>{t("order_keep")}</button>}
+          <button type="button" className="button primary large" aria-disabled={!active.lines.length}
+            onClick={() => (active.lines.length ? setDialog({ kind: shift ? "pay" : "shift" }) : notify("sale_empty_warning"))}>{t("charge")}</button>
+        </div>
       </aside>
 
       {dialog?.kind === "free" && (
@@ -245,9 +270,40 @@ export function Sell() {
       )}
       {dialog?.kind === "info" && <SaleInfoDialog sale={active} onClose={() => setDialog(null)} onSave={async (customer, note) => { await setInfo(active.id, customer, note); setDialog(null); }} />}
       {dialog?.kind === "list" && <PriceListDialog lists={book.lists} value={active.priceListId} onClose={() => setDialog(null)} onPick={async (id) => { await setPriceList(active.id, id); setDialog(null); }} />}
+      {dialog?.kind === "points" && <UsePointsDialog balance={balance} total={gross - off} onClose={() => setDialog(null)} onSave={async (points) => { await setPoints(active.id, points); setDialog(null); }} />}
+      {dialog?.kind === "keep" && (
+        <OrderForm title={t("order_keep")} kinds={ORDER_KINDS} start={{ kind: "quote", customer: active.customer, day: null, place: "", note: active.note }} total={gross - off} notice={used.points > 0 ? t("order_no_points") : undefined}
+          onClose={() => setDialog(null)} onSave={async (input) => {
+            try {
+              await store.sales.saveOpen(active);
+              const order = await store.orders.create(active.id, input, gross - off);
+              drop(active.id);
+              setTicketOpen(false);
+              setDialog({ kind: "kept", id: order.id });
+              notify("order_saved");
+              void load();
+            } catch (error) {
+              const stale = staleReason(error);
+              if (!stale) throw error;
+              notify(stale, true);
+              setDialog(null);
+              void loadSales();
+            }
+          }} />
+      )}
+      {dialog?.kind === "kept" && <OrderDialog id={dialog.id} onClose={() => { setDialog(null); void load(); }} onChanged={() => void load()} />}
       {dialog?.kind === "shift" && <OpenShiftDialog intro={t("shift_open_first")} onClose={() => setDialog(null)} onOpened={() => setDialog({ kind: "pay" })} />}
       {dialog?.kind === "pay" && (
-        <Pay sale={active} total={total} onClose={() => setDialog(null)} onChanged={() => { setDialog(null); void loadSales(); void load(); }}
+        <Pay total={total} onCharge={async (payment) => {
+          // Saved again so that what is charged is exactly what is on screen.
+          await store.sales.saveOpen(active);
+          try {
+            return await store.sales.complete(active.id, payment, total);
+          } catch (error) {
+            if (staleReason(error) === "points_changed") await store.sales.setPoints(active.id, 0);
+            throw error;
+          }
+        }} onClose={() => setDialog(null)} onChanged={() => { setDialog(null); void loadSales(); void load(); }}
           onNext={(id) => { drop(id); start(); setDialog(null); setTicketOpen(false); if (text) search(""); else void load(); }} />
       )}
     </div>
@@ -264,7 +320,7 @@ const Tile = memo(function Tile({ product, price, color, onAdd, business }: {
   const name = group?.name ?? product.name;
   const money = (amount: number) => formatMoney(amount, business.baseCurrency, business.numberFormat, business.secondCurrency);
   // A combo has no stock, but it can run out of something it is made of.
-  const [stock, unit] = [group ? group.stock : product.comboCount ? product.comboLeft : product.stock, product.unit];
+  const [stock, unit] = [group ? group.stock : product.comboCount ? product.comboLeft : freeStock(product), product.unit];
   return (
     <button type="button" className="tile" onClick={() => onAdd(product)}>
       <ProductPhoto size="tile" product={product} color={color} name={name} />

@@ -41,3 +41,7 @@ export function useSaving() {
 export function focusFirstError(form: HTMLElement | null): void {
   requestAnimationFrame(() => form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
 }
+
+/** What was on screen is not true any more: nothing was charged, and it has to be read again. */
+export const staleReason = (error: unknown): "sale_changed" | "order_changed" | "points_changed" | null =>
+  (error instanceof StoreError && (error.reason === "sale_changed" || error.reason === "order_changed" || error.reason === "points_changed") ? error.reason : null);

@@ -68,13 +68,15 @@ export function SaleDialog({ sale, onSale, onClose, onChanged }: { sale: SaleDet
       </div>
       <div>
         {sale.promotions.filter((one) => one.lineId === null).map((one) => <div className="detail-row" key={one.name}><span>{one.name}</span><span>−{money(one.amount, sale.baseCurrency, sale)}</span></div>)}
-        {sale.discount > sale.promoted && <div className="detail-row"><span>{t("discount")}</span><span>−{money(sale.discount - sale.promoted, sale.baseCurrency, sale)}</span></div>}
+        {sale.discount > sale.promoted + sale.pointsOff && <div className="detail-row"><span>{t("discount")}</span><span>−{money(sale.discount - sale.promoted - sale.pointsOff, sale.baseCurrency, sale)}</span></div>}
+        {sale.points > 0 && <div className="detail-row"><span>{t("points_used", { points: sale.points })}</span><span>−{money(sale.pointsOff, sale.baseCurrency, sale)}</span></div>}
         <div className="detail-row strong"><span>{t("total")}</span><span>{money(sale.total, sale.baseCurrency, sale)}</span></div>
         {sale.tax > 0 && <div className="detail-row"><span>{t("sale_tax")}</span><span>{money(sale.tax, sale.baseCurrency, sale)}</span></div>}
         {sale.payments.map((payment) => (
-          <div className="detail-row" key={payment.id}><span>{t(payment.kind === "change" ? "change" : payment.method === "cash" ? "received" : `method_${payment.method}`)}
+          <div className="detail-row" key={payment.id}><span>{payment.advance && `${t("advance")} · `}{t(payment.advance ? `method_${payment.method}` : payment.kind === "change" ? "change" : payment.method === "cash" ? "received" : `method_${payment.method}`)}
             {payment.reference && <><br /><small className="muted">{t("pay_reference")}: {payment.reference}</small></>}</span><span>{money(payment.amount, payment.currency, sale)}</span></div>
         ))}
+        {sale.earned > 0 && <div className="detail-row"><span>{t("points_earned")}</span><span>{sale.earned}</span></div>}
         {sale.rounding !== 0 && <div className="detail-row"><span>{t("rounding")}</span><span>{money(sale.rounding, sale.baseCurrency, sale)}</span></div>}
         {sale.exchangeRate !== null && (
           <div className="detail-row"><span>{t("exchange_rate")}</span>

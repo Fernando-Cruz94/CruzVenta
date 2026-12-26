@@ -19,3 +19,5 @@ export * from "./customers.ts";
 export * from "./spreadsheet.ts";
 export { zip, type Bytes } from "./zip.ts";
 export * from "./productSheet.ts";
+export * from "./orders.ts";
+export * from "./points.ts";

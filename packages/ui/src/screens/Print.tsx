@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  formatScaled, LABEL_SIZES, labelsPerSheet, PAPERS, priceInList, QUANTITY_SCALE, sellsParts,
+  freeStock, formatScaled, LABEL_SIZES, labelsPerSheet, PAPERS, priceInList, QUANTITY_SCALE, sellsParts,
   type Category, type LabelSize, type Paper, type Presentation, type PriceBook, type Product, type Tax,
 } from "@cruzventa/core";
 import { fileText } from "../backup.ts";
@@ -240,8 +240,8 @@ function Catalog({ categories, taxes, book, shown }: Shared & { shown: boolean }
         const title = name || (items.length ? t("category_none") : "");
         for (const product of all.filter((one) => one.categoryId === id)) {
           // Of sizes and colors, one with stock is enough, whatever the others add up to.
-          const variants = product.group ? (await store.variants.list(product.group.id)).filter((one) => isThere(one.stock)) : [];
-          if (product.group ? !variants.length : !isThere(product.comboCount ? product.comboLeft : product.stock)) continue;
+          const variants = product.group ? (await store.variants.list(product.group.id)).filter((one) => isThere(freeStock(one))) : [];
+          if (product.group ? !variants.length : !isThere(product.comboCount ? product.comboLeft : freeStock(product))) continue;
           if (items.length === MAX_CATALOG) { if (mine === request.current) setData("many"); return; }
           const [parts, boxes, photo] = await Promise.all([
             product.comboCount ? store.combos.items(product.id) : [],

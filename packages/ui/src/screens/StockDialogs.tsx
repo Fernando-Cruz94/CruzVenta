@@ -176,6 +176,7 @@ export function StockDialog({ product: initial, onClose, onChanged }: { product:
         {product.stock === null ? <p>{t("stock_not_tracked")}</p> : (
           <div className="amount-box">
             <b className={product.stock <= 0 ? "loss" : undefined}>{stockText(product.stock, product.unit)}</b>
+            {product.reserved > 0 && <span>{t("stock_reserved", { amount: quantity.show(product.reserved, product.unit), free: quantity.show(product.stock - product.reserved, product.unit) })}</span>}
             {product.minStock !== null && <span className="muted">{t("stock_min_show", { amount: quantity.show(product.minStock, product.unit) })}</span>}
           </div>
         )}

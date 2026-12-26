@@ -22,7 +22,7 @@ export interface GroupSummary {
   count: number;
   minPrice: Minor;
   maxPrice: Minor;
-  /** The sum of the ones that follow it. Null when none does. */
+  /** What can be sold of the ones that follow it, all together. Null when none does. */
   stock: number | null;
 }
 

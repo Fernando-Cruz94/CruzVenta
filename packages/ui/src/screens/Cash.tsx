@@ -153,7 +153,7 @@ function ShiftReport({ report }: { report: Report }) {
         {report.currencies.map((row) => (
           <section key={row.currency} aria-label={money.name(row.currency)}>
             <h3>{money.name(row.currency)}</h3>
-            {([["opening_amount", row.opening], ["cut_sales", row.sales], ...(row.refunds ? [["cut_refunds", -row.refunds] as const] : []), ["cut_in", row.in], ["cut_out", -row.out]] as const).map(([key, amount]) => (
+            {([["opening_amount", row.opening], ["cut_sales", row.sales], ...(row.refunds ? [["cut_refunds", -row.refunds] as const] : []), ...(row.advances ? [["cut_advances", row.advances] as const] : []), ...(row.advancesBack ? [["cut_advances_back", -row.advancesBack] as const] : []), ["cut_in", row.in], ["cut_out", -row.out]] as const).map(([key, amount]) => (
               <div className="detail-row" key={key}><span>{t(key)}</span><span>{money.show(amount, row.currency)}</span></div>
             ))}
             <div className="detail-row total"><span>{t("cut_expected")}</span><span>{money.show(row.expected, row.currency)}</span></div>
@@ -165,11 +165,13 @@ function ShiftReport({ report }: { report: Report }) {
       {report.others.length > 0 && (
         <section>
           <h3>{t("cut_others")}</h3>
-          {report.others.map(({ method, currency, count, sales, refunds }) => {
+          {report.others.map(({ method, currency, count, sales, refunds, advances, advancesBack }) => {
             const name = `${t(`method_${method}`)}${currency === business.baseCurrency ? "" : ` ${currency}`}`;
             return (
               <div key={method + currency}>
                 {count > 0 && <div className="detail-row"><span>{t("cut_other_count", { name, count })}</span><span>{money.show(sales, currency)}</span></div>}
+                {advances > 0 && <div className="detail-row"><span>{t("cut_other_advances", { name })}</span><span>{money.show(advances, currency)}</span></div>}
+                {advancesBack > 0 && <div className="detail-row"><span>{t("cut_other_advances_back", { name })}</span><span>{money.show(-advancesBack, currency)}</span></div>}
                 {refunds > 0 && <div className="detail-row"><span>{t("cut_other_returned", { name })}</span><span>{money.show(-refunds, currency)}</span></div>}
               </div>
             );

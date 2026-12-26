@@ -15,6 +15,9 @@ export const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&");
 /** The stock of a product: always the sum of its movements. `product` is a column or a placeholder. */
 export const stockOf = (product: string) => `(SELECT COALESCE(SUM(m.quantity), 0) FROM stock_movements m WHERE m.product_id = ${product})`;
 
+/** How much of a product is kept aside for somebody. It is part of the stock. */
+export const reservedOf = (product: string) => `(SELECT COALESCE(SUM(k.quantity), 0) FROM reservations k WHERE k.product_id = ${product})`;
+
 export const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
 
 /** What one unit costs. A combo costs what it is made of, and zero, which means unknown, when any part is unknown. */

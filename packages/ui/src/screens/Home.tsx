@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Product } from "@cruzventa/core";
+import { freeStock, type Product } from "@cruzventa/core";
 import type { Owed, Reminder, TodaySummary } from "@cruzventa/db";
 import { useDates } from "../backup.ts";
 import { useApp } from "../context.tsx";
@@ -17,29 +17,31 @@ export function Home() {
   const money = useMoney();
   const stockText = useStockText();
   const { dateTime } = useDates();
-  const [data, setData] = useState<{ today: TodaySummary; low: Product[]; lowCount: number; bills: { owed: Owed; reminders: Reminder[] } | null; expiry: { expired: number; soon: number } | null } | null>(null);
+  const [data, setData] = useState<{ today: TodaySummary; low: Product[]; lowCount: number; bills: { owed: Owed; reminders: Reminder[] } | null; expiry: { expired: number; soon: number } | null; due: { orders: number; layaways: number } | null } | null>(null);
   const [failed, setFailed] = useState(false);
   const base = business.baseCurrency;
   const seesBills = can("costs") && uses("bills");
   const hasStock = uses("stock");
   const hasExpiry = uses("expiry");
+  const hasOrders = uses("orders");
 
   const load = useCallback(async () => {
     try {
       const [from, to] = periodMarks("today", new Date(), "", "")!.marks;
       const now = writeDay(new Date());
-      const [today, low, lowCount, bills, expiry] = await Promise.all([
+      const [today, low, lowCount, bills, expiry, due] = await Promise.all([
         store.reports.today(from!, to!, base), hasStock ? store.listProducts({ low: true, limit: SHOWN }) : [], hasStock ? store.countProducts({ low: true }) : 0,
         seesBills ? Promise.all([store.bills.owed(now), store.bills.reminders(now)]).then(([owed, reminders]) => ({ owed, reminders })) : null,
         hasExpiry ? store.getPreference(EXPIRY_DAYS).then((days) => store.expiry.count(now, soonDay(new Date(), readDays(days)))) : null,
+        hasOrders ? store.orders.due(now) : null,
       ]);
-      setData({ today, low, lowCount, bills, expiry });
+      setData({ today, low, lowCount, bills, expiry, due });
       setFailed(false);
     } catch (error) {
       console.error(error);
       setFailed(true);
     }
-  }, [store, base, seesBills, hasStock, hasExpiry]);
+  }, [store, base, seesBills, hasStock, hasExpiry, hasOrders]);
   useEffect(() => void load(), [load]);
 
   const sold = data?.today.sold;
@@ -81,10 +83,13 @@ export function Home() {
             {data.expiry && data.expiry.expired + data.expiry.soon > 0 && (
               <div className="notice"><span>{[data.expiry.expired && t("home_expired", { count: data.expiry.expired }), data.expiry.soon && t("home_expiring", { count: data.expiry.soon })].filter(Boolean).join(" · ")}</span><button type="button" className="button" onClick={() => go("expiry")}>{t("home_reminders_see")}</button></div>
             )}
+            {data.due && data.due.orders > 0 && <div className="notice"><span>{t("home_orders", { count: data.due.orders })}</span><button type="button" className="button" onClick={() => go("orders", "order")}>{t("home_reminders_see")}</button></div>}
+            {data.due && data.due.layaways > 0 && <div className="notice"><span>{t("home_layaways", { count: data.due.layaways })}</span><button type="button" className="button" onClick={() => go("orders", "layaway")}>{t("home_reminders_see")}</button></div>}
             <div className="cash-actions">
               <button type="button" className="button primary" onClick={() => go("sell")}>{t("nav_sell")}</button>
               <button type="button" className="button" onClick={() => go("cash")}>{t(shift ? "cut_start" : "shift_open")}</button>
               <button type="button" className="button" onClick={() => go("sales")}>{t("sales_title")}</button>
+              {hasOrders && <button type="button" className="button" onClick={() => go("orders")}>{t("orders")}</button>}
               {uses("bills") && <button type="button" className="button" onClick={() => go("bills")}>{t("bills")}</button>}
               <button type="button" className="button" onClick={() => go("reports")}>{t("reports")}</button>
               {uses("customers") && <button type="button" className="button" onClick={() => go("customers")}>{t("customers")}</button>}
@@ -98,7 +103,7 @@ export function Home() {
               <h2>{t("home_low")}</h2>
               {!data.lowCount && <p className="muted">{t("home_low_none")}</p>}
               {data.low.map((product) => (
-                <div className="detail-row" key={product.id}><span>{product.name}</span><span className={product.stock! > 0 ? undefined : "loss"}>{stockText(product.stock!, product.unit)}</span></div>
+                <div className="detail-row" key={product.id}><span>{product.name}</span><span className={freeStock(product)! > 0 ? undefined : "loss"}>{stockText(freeStock(product)!, product.unit)}</span></div>
               ))}
               {data.lowCount > 0 && <div className="actions"><button type="button" className="button" onClick={() => go("stock")}>{t("home_low_all", { count: data.lowCount })}</button></div>}
             </section>}

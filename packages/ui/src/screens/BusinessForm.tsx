@@ -85,6 +85,7 @@ export function BusinessForm({ store, t, language, business, confirmCurrency, sa
       } catch (error) {
         if (!(error instanceof StoreError)) throw error;
         if (error.reason === "currency_prices_too_big") setIssues({ baseCurrency: error.reason });
+        else if (error.reason === "orders_open") setIssues({ baseCurrency: "currency_orders" });
         else if (error.reason === "invalid") setIssues(checkBusiness(input));
         else throw error;
       }

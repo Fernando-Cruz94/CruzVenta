@@ -41,7 +41,7 @@ await check("Android variety check", async () => {
     await wait(1000);
     await open();
     await total("7.00");
-    assert.match(shell(`run-as ${pkg} ls databases`), /cruzventa-before-v11-from-v\d+-/);
+    assert.match(shell(`run-as ${pkg} ls databases`), /cruzventa-before-v\d+-from-v\d+-/);
   }
 
   // Sizes from a product that was already there

@@ -83,7 +83,7 @@ export function Inventory() {
             <div className="panel flush">
               {data.low.map((product) => (
                 <button type="button" key={product.id} className="sale-row" onClick={() => setDialog({ kind: "detail", product })}>
-                  <span><strong>{product.name}</strong>{product.minStock !== null && <small>{t("stock_min_show", { amount: quantity.show(product.minStock, product.unit) })}</small>}</span>
+                  <span><strong>{product.name}</strong>{product.minStock !== null && <small>{t("stock_min_show", { amount: quantity.show(product.minStock, product.unit) })}</small>}{product.reserved > 0 && <small>{t("stock_reserved", { amount: quantity.show(product.reserved, product.unit), free: quantity.show(product.stock! - product.reserved, product.unit) })}</small>}</span>
                   <b className={product.stock! <= 0 ? "loss" : undefined}>{stockText(product.stock!, product.unit)}</b>
                 </button>
               ))}

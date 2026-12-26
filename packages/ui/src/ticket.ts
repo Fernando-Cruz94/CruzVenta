@@ -1,5 +1,5 @@
 import { formatMoney, formatScaled, getCurrency, picturePdf, RATE_DECIMALS, type Business } from "@cruzventa/core";
-import type { SaleDetail } from "@cruzventa/db";
+import type { OrderDetail, SaleDetail } from "@cruzventa/db";
 import type { Translate } from "./i18n/index.ts";
 import type { SharedFile } from "./platform.ts";
 
@@ -34,15 +34,49 @@ export function ticketRows(sale: SaleDetail, business: Business, t: Translate, d
     ]),
     rule,
     ...sale.promotions.filter((one) => one.lineId === null).map((one) => pair(one.name, money(-one.amount))),
-    ...(sale.discount > sale.promoted ? [pair(t("discount"), money(sale.promoted - sale.discount))] : []),
+    ...(sale.discount > sale.promoted + sale.pointsOff ? [pair(t("discount"), money(sale.promoted + sale.pointsOff - sale.discount))] : []),
+    ...(sale.points > 0 ? [pair(t("points_used", { points: sale.points }), money(-sale.pointsOff))] : []),
     pair(t("total"), money(sale.total), true),
     ...(sale.tax > 0 ? [pair(t("sale_tax"), money(sale.tax))] : []),
     ...(sale.rounding !== 0 ? [pair(t("rounding"), money(sale.rounding))] : []),
-    ...sale.payments.map((payment) => pair(t(payment.kind === "change" ? "change" : `method_${payment.method}`), money(payment.amount, payment.currency))),
+    ...sale.payments.map((payment) => pair(`${payment.advance ? `${t("advance")} · ` : ""}${t(payment.kind === "change" ? "change" : `method_${payment.method}`)}`, money(payment.amount, payment.currency))),
     ...(usesSecond ? [pair(t("exchange_rate"), `${getCurrency(sale.baseCurrency).symbol} ${formatScaled(sale.exchangeRate!, RATE_DECIMALS, format, { minDecimals: 2 })}`)] : []),
+    ...(sale.earned > 0 && !sale.cancelled ? [pair(t("points_earned"), String(sale.earned))] : []),
     ...(sale.refunded > 0 ? [rule, pair(t("ticket_returned"), money(-sale.refunded), true)] : []),
     rule,
     ...center(business.ticketMessage), ...center(t("ticket_not_invoice")),
+  ];
+}
+
+/** What the customer takes for a quote, an order or a layaway: what was agreed and what is missing. The note is only for the shop. */
+export function orderRows(order: OrderDetail, business: Business, t: Translate, dates: { dateTime(iso: string): string; until: string }, logo: HTMLImageElement | null = null): TicketRow[] {
+  const format = business.numberFormat;
+  const money = (amount: number, code = order.baseCurrency) => formatMoney(amount, code, format, code === business.baseCurrency ? business.secondCurrency : business.baseCurrency);
+  const text = (value: string, more: { big?: boolean; bold?: boolean; center?: boolean } = {}): TicketRow[] => (value ? [{ kind: "text", text: value, ...more }] : []);
+  const pair = (left: string, right: string, bold = false): TicketRow => ({ kind: "pair", left, right, bold });
+  const rule: TicketRow = { kind: "rule" };
+  const live = order.payments.filter((one) => !one.returnedAt);
+  const byHand = order.discount - order.promoted;
+  return [
+    ...(logo ? [{ kind: "logo" as const, image: logo }] : []), ...text(business.name, { big: true, bold: true, center: true }), ...text(business.phone, { center: true }), ...text(business.address, { center: true }),
+    rule,
+    ...text(t(`order_name_${order.kind}`, { number: order.number }), { bold: true }), ...text(dates.dateTime(order.createdAt)),
+    ...text(order.customer ? t("ticket_customer", { name: order.customer.name }) : ""), ...text(dates.until, { bold: true }), ...text(order.place ? `${t("order_place")}: ${order.place}` : ""),
+    rule,
+    ...order.lines.flatMap((line): TicketRow[] => [
+      { kind: "text", text: line.presentationName ? `${line.name} · ${line.presentationName}` : line.name },
+      pair(`${formatScaled(line.quantity, 3, format, { minDecimals: 0 })} × ${money(line.price)}`, money(line.total + line.discount)),
+      ...(line.promotion ? [pair(line.promotion.name, money(-line.promotion.amount))] : []),
+    ]),
+    rule,
+    ...(order.promotion ? [pair(order.promotion.name, money(-order.promotion.amount))] : []),
+    ...(byHand > 0 ? [pair(t("discount"), money(-byHand))] : []),
+    pair(t("total"), money(order.total), true),
+    ...(order.tax > 0 ? [pair(t("sale_tax"), money(order.tax))] : []),
+    ...live.map((one) => pair(`${t("advance")} · ${t(`method_${one.method}`)} · ${dates.dateTime(one.createdAt)}`, money(one.amount, one.currency))),
+    ...(order.kind === "quote" ? [] : [order.left ? pair(t("order_left"), money(order.left), true) : { kind: "text" as const, text: t("order_paid_all"), bold: true }]),
+    rule,
+    ...text(order.kind === "quote" ? t("order_paper_quote") : t("order_paper_kept"), { center: true }), ...text(t("ticket_not_invoice"), { center: true }),
   ];
 }
 

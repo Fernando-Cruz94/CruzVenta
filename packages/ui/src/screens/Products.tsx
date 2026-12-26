@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatMoney, unitProfit, type Business, type Category, type Product, type Tax } from "@cruzventa/core";
+import { freeStock, formatMoney, unitProfit, type Business, type Category, type Product, type Tax } from "@cruzventa/core";
 import { Icon } from "../components.tsx";
 import { useApp } from "../context.tsx";
 import type { Translate } from "../i18n/index.ts";
@@ -110,7 +110,7 @@ const ProductRow = memo(function ProductRow({ product, category, taxRate, select
   const { uses } = useApp();
   const { group } = product;
   const name = group?.name ?? product.name;
-  const stock = group ? group.stock : product.stock;
+  const stock = group ? group.stock : freeStock(product);
   const profit = showsCost && product.cost && !group ? unitProfit(product.price, product.cost, taxRate, business.pricesIncludeTax).amount : null;
   return (
     <button type="button" className="product-row" aria-current={selected || undefined} onClick={() => void onOpen(product)}>

@@ -9,7 +9,7 @@ import { useApp } from "../context.tsx";
 const newSale = (others: OpenSale[]): OpenSale => {
   let slot = 1;
   while (others.some((sale) => sale.slot === slot)) slot++;
-  return { id: crypto.randomUUID(), slot, lines: [], discount: null, customer: null, note: "", priceListId: null };
+  return { id: crypto.randomUUID(), slot, lines: [], discount: null, customer: null, note: "", priceListId: null, points: 0 };
 };
 
 /** How much of each product a sale takes out, in all its presentations and inside its combos. */
@@ -116,8 +116,15 @@ export function useOpenSales() {
     const sale = latest.current?.sales.find((one) => one.id === id);
     if (!sale) return;
     const priceListId = await store.sales.setInfo({ id, slot: sale.slot, customer, note });
-    await reprice(id, (one) => ({ ...one, customer, note: cleanNote(note), priceListId }));
+    await reprice(id, (one) => ({ ...one, customer, note: cleanNote(note), priceListId, points: one.customer?.id === customer?.id ? one.points : 0 }));
   }, [store, reprice]);
+
+  /** Zero uses none. */
+  const setPoints = useCallback(async (id: string, points: number) => {
+    await store.sales.setPoints(id, points);
+    const now = latest.current;
+    if (now) put(now.sales.map((sale) => (sale.id === id ? { ...sale, points } : sale)), now.activeId);
+  }, [store, put]);
 
   const setPriceList = useCallback(async (id: string, priceListId: string | null) => {
     const sale = latest.current?.sales.find((one) => one.id === id);
@@ -164,5 +171,5 @@ export function useOpenSales() {
     put(sales, sales[0]!.id);
   }, [put]);
 
-  return { sales: state?.sales ?? null, book: state?.book ?? NO_SPECIALS, active, failed, load, priceOf, setPriceList, addProduct, addFree, setQuantity, setDiscount, setInfo, pick, start, drop };
+  return { sales: state?.sales ?? null, book: state?.book ?? NO_SPECIALS, active, failed, load, priceOf, setPriceList, addProduct, addFree, setQuantity, setDiscount, setInfo, setPoints, pick, start, drop };
 }

@@ -86,3 +86,6 @@ export function codeVariants(text: string): string[] {
 
 /** True for what looks like a printed bar code and not like a name. */
 export const looksLikeBarcode = (text: string): boolean => /^\d{7,14}$/.test(text.trim());
+
+/** What can be sold: without what is kept aside for somebody. Null when it is not followed. */
+export const freeStock = ({ stock, reserved }: { stock: number | null; reserved: number }): number | null => (stock === null ? null : stock - reserved);

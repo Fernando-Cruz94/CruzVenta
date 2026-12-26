@@ -34,6 +34,9 @@ export interface ShiftCurrency {
   opening: Minor;
   sales: Minor;
   refunds: Minor;
+  /** Received for orders and layaways that were not delivered yet, and what was given back of it. */
+  advances: Minor;
+  advancesBack: Minor;
   in: Minor;
   out: Minor;
   expected: Minor;
@@ -46,6 +49,8 @@ export interface ShiftOther {
   count: number;
   sales: Minor;
   refunds: Minor;
+  advances: Minor;
+  advancesBack: Minor;
 }
 export interface ShiftReport extends Omit<ClosedShift, "differences"> {
   openedBy: string | null;
@@ -180,16 +185,18 @@ export class Cash {
       this.driver.all<ShiftCurrency>(
         `SELECT c.currency, c.expected, c.counted, SUM(IIF(d.kind = 'opening', d.amount, 0)) AS opening, SUM(IIF(d.kind = 'sale', d.amount, 0)) AS sales,
           SUM(IIF(d.kind = 'refund', -d.amount, 0)) AS refunds,
+          SUM(IIF(d.kind = 'advance', d.amount, 0)) AS advances, SUM(IIF(d.kind = 'advance_back', -d.amount, 0)) AS advancesBack,
           SUM(IIF(d.kind = 'in', d.amount, 0)) AS "in", SUM(IIF(d.kind = 'out', -d.amount, 0)) AS "out"
           FROM shift_counts c LEFT JOIN drawer d ON d.shift_id = c.shift_id AND d.currency = c.currency
           WHERE c.shift_id = ? GROUP BY c.currency ORDER BY MIN(c.rowid)`, [shiftId]),
       this.movements(shiftId),
       this.driver.all<{ total: number }>(`SELECT COUNT(*) AS total FROM sales WHERE shift_id = ?`, [shiftId]),
       this.driver.all<ShiftOther>(
-        `SELECT method, currency, SUM(charged) AS count, SUM(paid) AS sales, SUM(returned) AS refunds FROM (
-          SELECT p.method, p.currency, 1 AS charged, p.amount AS paid, 0 AS returned FROM sales s JOIN payments p ON p.sale_id = s.id WHERE s.shift_id = ? AND p.method <> 'cash'
-          UNION ALL SELECT back_method, back_currency, 0, 0, back_amount FROM refunds WHERE shift_id = ? AND back_method IS NOT NULL)
-          GROUP BY method, currency ORDER BY method, currency`, [shiftId, shiftId]),
+        `SELECT method, currency, SUM(charged) AS count, SUM(paid) AS sales, SUM(returned) AS refunds, SUM(advance) AS advances, SUM(back) AS advancesBack FROM (
+          SELECT p.method, p.currency, 1 AS charged, p.amount AS paid, 0 AS returned, 0 AS advance, 0 AS back FROM sales s JOIN payments p ON p.sale_id = s.id WHERE s.shift_id = ? AND p.method <> 'cash' AND p.order_payment_id IS NULL
+          UNION ALL SELECT back_method, back_currency, 0, 0, back_amount, 0, 0 FROM refunds WHERE shift_id = ? AND back_method IS NOT NULL
+          UNION ALL SELECT method, currency, 0, 0, 0, IIF(kind = 'in', amount, 0), IIF(kind = 'back', amount, 0) FROM order_payments WHERE shift_id = ? AND method <> 'cash')
+          GROUP BY method, currency ORDER BY method, currency`, [shiftId, shiftId, shiftId]),
     ]);
     return { ...shift, currencies, others, movements, salesCount: sales[0]!.total };
   }

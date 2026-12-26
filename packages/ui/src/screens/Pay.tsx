@@ -1,23 +1,26 @@
 import { useRef, useState, type FormEvent } from "react";
 import {
   cashDue, dueInSecond, formatMoney, formatScaled, getCurrency, leftToPay, MAX_MINOR, MAX_TENDERS, METHODS, parseMoney, RATE_DECIMALS, referenceIssue, settle,
-  type Method, type Tender,
+  type Method, type SalePayment, type Tender,
 } from "@cruzventa/core";
-import { StoreError, type OpenSale, type SaleDetail } from "@cruzventa/db";
+import { StoreError, type SaleDetail } from "@cruzventa/db";
 import { Icon, Modal, Segments, TextField } from "../components.tsx";
 import { useApp } from "../context.tsx";
-import { issueKey, useSaving } from "../form.ts";
+import { issueKey, staleReason, useSaving } from "../form.ts";
+import type { MessageKey } from "../i18n/index.ts";
 import { TicketDialog } from "./TicketDialog.tsx";
 
-/** Takes the money and finishes the sale. Every sale is paid in full, in one or several ways. */
-export function Pay({ sale, total, onClose, onNext, onChanged }: {
-  sale: OpenSale; total: number; onClose(): void;
+/** Takes the money and finishes a sale, or an order that is delivered. Every sale is paid in full, in one or several ways. */
+export function Pay({ total, nextLabel = "sale_next", onCharge, onClose, onNext, onChanged }: {
+  total: number; nextLabel?: MessageKey; onClose(): void;
+  /** Saves it, with exactly what is on screen. */
+  onCharge(payment: SalePayment): Promise<SaleDetail>;
   /** The sale is saved and the person is ready for the next one. */
   onNext(id: string): void;
   /** The prices are not the ones on screen any more. */
   onChanged(): void;
 }) {
-  const { store, business, uses, t, notify } = useApp();
+  const { business, uses, t, notify } = useApp();
   const { saving, run } = useSaving();
   const { baseCurrency, secondCurrency, numberFormat: format } = business;
   /** What was already given, when it is paid in several ways. */
@@ -76,14 +79,13 @@ export function Pay({ sale, total, onClose, onNext, onChanged }: {
     if (!paid || paid.missing > 0) return setChecked(true);
     void run(async () => {
       try {
-        // Saved again so that what is charged is exactly what is on screen.
-        await store.sales.saveOpen(sale);
-        const finished = await store.sales.complete(sale.id, { tenders, changeCurrency }, total);
+        const finished = await onCharge({ tenders, changeCurrency });
         doneAt.current = performance.now();
         setDone(finished);
       } catch (error) {
-        if (error instanceof StoreError && error.reason === "sale_changed") {
-          notify("sale_changed", true);
+        const stale = staleReason(error);
+        if (stale) {
+          notify(stale, true);
           return onChanged();
         }
         if (error instanceof StoreError && error.reason === "no_shift") return notify("shift_missing", true);
@@ -108,8 +110,9 @@ export function Pay({ sale, total, onClose, onNext, onChanged }: {
           </div>
         )}
         <p className="muted">{t("sale_done_detail", { number: done.number, total: money(done.total, done.baseCurrency), paid: paidText })}</p>
+        {done.earned > 0 && done.customer && <p className="notice">{t("points_won", { name: done.customer.name, points: done.earned })}</p>}
         <button type="button" className="button" onClick={() => setTicket(true)}>{t("ticket_see")}</button>
-        <button type="button" className="button primary large" onClick={next}>{t("sale_next")}</button>
+        <button type="button" className="button primary large" onClick={next}>{t(nextLabel)}</button>
         {ticket && <TicketDialog sale={done} onClose={() => setTicket(false)} />}
       </Modal>
     );

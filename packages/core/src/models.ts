@@ -1,3 +1,4 @@
+import type { PointsRule } from "./points.ts";
 import type { BrandColor, Module } from "./look.ts";
 import type { Minor, NumberFormat } from "./money.ts";
 import { findCurrency } from "./currencies.ts";
@@ -24,6 +25,8 @@ export interface BusinessInput {
 export interface Business extends BusinessInput {
   ticketMessage: string;
   color: BrandColor;
+  /** Null while the shop gives no points. */
+  points: PointsRule | null;
   /** The parts of the program that are hidden. */
   modulesOff: Module[];
   id: string;
@@ -78,6 +81,8 @@ export interface Product {
   unit: Unit;
   /** The sum of its movements, or null when it is not tracked. */
   stock: number | null;
+  /** The part of the stock that is kept aside in orders and layaways. */
+  reserved: number;
   minStock: number | null;
   presentationCount: number;
   /** Of a variant: its group, and what makes it different, like "M · Blue". */
@@ -95,11 +100,12 @@ export interface Product {
 
 export type Issue =
   | "name_required" | "name_too_long" | "text_too_long" | "code_too_long"
-  | "currency_required" | "currency_same" | "currency_prices_too_big" | "rate_invalid" | "tax_invalid"
+  | "currency_required" | "currency_same" | "currency_prices_too_big" | "currency_orders" | "rate_invalid" | "tax_invalid"
   | "cost_invalid" | "price_invalid" | "price_required" | "rounding_invalid"
   | "amount_required" | "note_required" | "stock_quantity" | "units_invalid" | "presentation_name_too_long" | "presentation_invalid" | "unit_invalid"
   | "user_name_too_long" | "pin_invalid" | "discount_invalid" | "card_number"
-  | "promo_name_too_long" | "promo_percent" | "promo_units" | "promo_category" | "promo_items" | "promo_reward" | "promo_days";
+  | "promo_name_too_long" | "promo_percent" | "promo_units" | "promo_category" | "promo_items" | "promo_reward" | "promo_days"
+  | "customer_required" | "day_invalid";
 export type Issues<T> = Partial<Record<keyof T, Issue>>;
 
 const isAmount = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= MAX_MINOR;

@@ -81,9 +81,13 @@ Toca **+**, arriba, para abrir otra venta. Cambia de una a otra tocando **Venta 
 
 **Descartar** quita una venta que todavía no se cobró.
 
+## Guardar una venta para después
+
+Toca **Guardar para después** para hacer una cotización, un pedido o un apartado. Lo explica la página [Cotizaciones, pedidos y apartados](pedidos-y-apartados.md).
+
 ## Decir quién compra
 
-Toca **Cliente y nota** para elegir a un cliente o escribir algo que recordar de esa venta. Es opcional. Lo explica la página [Clientes](clientes.md).
+Toca **Cliente y nota** para elegir a un cliente o escribir algo que recordar de esa venta. Es opcional. Lo explica la página [Clientes](clientes.md). Si das [puntos](puntos.md), aquí los gana y los usa.
 
 ## Dos monedas
 

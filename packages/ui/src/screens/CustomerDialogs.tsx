@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { checkCustomer, MAX_SALE_NOTE, type Customer, type PriceList } from "@cruzventa/core";
-import type { CustomerSummary, OpenSale, Sale, SaleCustomer, SaleDetail } from "@cruzventa/db";
+import { StoreError, type CustomerSummary, type OpenSale, type Order, type Sale, type SaleCustomer, type SaleDetail } from "@cruzventa/db";
 import { useDates } from "../backup.ts";
-import { Icon, Modal, SelectField, TextField } from "../components.tsx";
+import { Modal, SelectField, TextField } from "../components.tsx";
 import { useApp } from "../context.tsx";
 import { focusFirstError, issueKey, useSaving } from "../form.ts";
+import { CustomerPicker } from "./CustomerPicker.tsx";
+import { OrderDialog, OrderRows } from "./OrderDialogs.tsx";
+import { PointsDialog } from "./PointsDialogs.tsx";
 import { SaleDialog, SaleRows } from "./SaleDialog.tsx";
 import { useMoney, useSaveId } from "./ShiftDialogs.tsx";
 
 const PAGE = 20;
-const FOUND = 6;
 
 const Foot = ({ saving, onClose }: { saving: boolean; onClose(): void }) => {
   const { t } = useApp();
@@ -48,7 +50,15 @@ export function CustomerDialog({ customer, start, onClose, onSaved, onRemoved }:
   async function remove() {
     if (!(await allow("customer_remove"))) return;
     if (!(await ask({ title: t("customer_remove_title", { name: customer!.name }), body: t("customer_remove_body"), yes: t("remove"), danger: true }))) return;
-    await run(async () => { await store.customers.remove(customer!.id); onRemoved?.(); });
+    await run(async () => {
+      try {
+        await store.customers.remove(customer!.id);
+        onRemoved?.();
+      } catch (error) {
+        if (!(error instanceof StoreError && error.reason === "orders_open")) throw error;
+        notify("customer_has_orders", true);
+      }
+    });
   }
   return (
     <Modal title={t(customer ? "customer_edit" : "customer_new")} onClose={() => { if (!saving) onClose(); }}>
@@ -67,17 +77,20 @@ export function CustomerDialog({ customer, start, onClose, onSaved, onRemoved }:
 
 /** Who a customer is and everything that customer bought. */
 export function CustomerView({ customer, onClose, onEdit }: { customer: Customer; onClose(): void; onEdit(): void }) {
-  const { store, business, t, notify } = useApp();
+  const { store, business, uses, t, notify } = useApp();
   const money = useMoney();
   const { dateTime } = useDates();
   const [limit, setLimit] = useState(PAGE);
   const [changes, setChanges] = useState(0);
-  const [data, setData] = useState<{ summary: CustomerSummary; sales: Sale[] } | null>(null);
+  const [data, setData] = useState<{ summary: CustomerSummary; sales: Sale[]; orders: Order[]; points: number } | null>(null);
+  const [order, setOrder] = useState<string | null>(null);
+  const [showPoints, setShowPoints] = useState(false);
+  const hasOrders = uses("orders");
   const [sale, setSale] = useState<SaleDetail | null>(null);
   useEffect(() => {
-    Promise.all([store.customers.summary(customer.id), store.sales.list(limit + 1, customer.id)])
-      .then(([summary, sales]) => setData({ summary, sales }), (error: unknown) => { console.error(error); notify("error_load", true); });
-  }, [store, customer.id, limit, changes, notify]);
+    Promise.all([store.customers.summary(customer.id), store.sales.list(limit + 1, customer.id), hasOrders ? store.orders.list({ customerId: customer.id, limit: 50 }) : [], store.points.balance(customer.id)])
+      .then(([summary, sales, orders, points]) => setData({ summary, sales, orders, points }), (error: unknown) => { console.error(error); notify("error_load", true); });
+  }, [store, customer.id, limit, changes, hasOrders, notify]);
   const show = (id: string) => store.sales.get(id).then(setSale, (error: unknown) => { console.error(error); notify("error_load", true); });
   const totals = data?.summary.totals.length ? data.summary.totals : [{ amount: 0, currency: business.baseCurrency }];
   return (
@@ -87,11 +100,18 @@ export function CustomerView({ customer, onClose, onEdit }: { customer: Customer
         <>
           <div className="amount-box"><span>{t("customer_total")}</span><b>{totals.map(({ amount, currency }) => money.show(amount, currency)).join(" + ")}</b></div>
           <p className="muted">{data.summary.lastAt ? t(data.summary.count === 1 ? "customer_count_one" : "customer_count", { count: data.summary.count, date: dateTime(data.summary.lastAt) }) : t("customer_history_empty")}</p>
+          {(business.points || data.points !== 0) && (
+            <div className="list-row"><span>{t("points")}: <b>{data.points}</b>{business.points && data.points > 0 && <span className="muted"> ({money.show(data.points * business.points.value, business.baseCurrency)})</span>}</span>
+              <button type="button" className="button" onClick={() => setShowPoints(true)}>{t("points_see")}</button></div>
+          )}
+          {data.orders.length > 0 && <div><h3>{t("order_pending")}</h3><OrderRows orders={data.orders} onPick={setOrder} /></div>}
           {data.sales.length > 0 && <SaleRows sales={data.sales.slice(0, limit)} onPick={(id) => void show(id)} />}
           {data.sales.length > limit && <button type="button" className="button" onClick={() => setLimit(limit + PAGE)}>{t("show_more")}</button>}
         </>
       )}
       <div className="actions"><button type="button" className="button" onClick={onEdit}>{t("edit")}</button><button type="button" className="button primary" onClick={onClose}>{t("close")}</button></div>
+      {order && <OrderDialog id={order} onClose={() => setOrder(null)} onChanged={() => setChanges((n) => n + 1)} />}
+      {showPoints && <PointsDialog customer={customer} onClose={() => setShowPoints(false)} onChanged={() => setChanges((n) => n + 1)} />}
       {sale && <SaleDialog sale={sale} onSale={setSale} onClose={() => setSale(null)} onChanged={() => setChanges((n) => n + 1)} />}
     </Modal>
   );
@@ -99,50 +119,17 @@ export function CustomerView({ customer, onClose, onEdit }: { customer: Customer
 
 /** Whose sale it is and what to remember about it. Both can be left empty. */
 export function SaleInfoDialog({ sale, onClose, onSave }: { sale: OpenSale; onClose(): void; onSave(customer: SaleCustomer | null, note: string): Promise<void> }) {
-  const { store, t, notify } = useApp();
+  const { t } = useApp();
   const { saving, run } = useSaving();
   const [customer, setCustomer] = useState<SaleCustomer | null>(sale.customer);
   const [note, setNote] = useState(sale.note);
-  const [text, setText] = useState("");
-  const [found, setFound] = useState<{ text: string; items: Customer[] } | null>(null);
-  const [creating, setCreating] = useState(false);
-  useEffect(() => {
-    let current = true;
-    store.customers.list({ text, limit: FOUND }).then((items) => { if (current) setFound({ text, items }); }, (error: unknown) => { console.error(error); notify("error_load", true); });
-    return () => { current = false; };
-  }, [store, text, notify]);
-  const pick = (one: SaleCustomer) => { setCustomer({ id: one.id, name: one.name }); setText(""); };
-  function onEnter(event: KeyboardEvent) {
-    if (event.key !== "Enter" || !text.trim()) return;
-    event.preventDefault();
-    // Only what is already on screen for what was typed.
-    if (found?.text === text && found.items.length === 1) pick(found.items[0]!);
-  }
   return (
     <Modal title={t("sale_info")} onClose={() => { if (!saving) onClose(); }}>
       <form className="stack" noValidate onSubmit={(event) => { event.preventDefault(); void run(() => onSave(customer, note)); }}>
-        {customer ? (
-          <div className="field">
-            <span className="field-label">{t("customer")}</span>
-            <div className="list-row"><span><strong>{customer.name}</strong></span>
-              <button type="button" className="button icon-only" aria-label={t("customer_take_off", { name: customer.name })} onClick={() => setCustomer(null)}><Icon name="close" /></button></div>
-          </div>
-        ) : (
-          <>
-            <TextField label={t("customer")} aside={t("optional")} type="search" placeholder={t("customer_search")} value={text} onText={setText} onKeyDown={onEnter} />
-            {found && found.items.length > 0 && (
-              <div className="choices">
-                {found.items.map((one) => <button type="button" key={one.id} className="button" onClick={() => pick(one)}><span>{one.name}</span><small className="muted">{one.phone}</small></button>)}
-              </div>
-            )}
-            {found && !found.items.length && text.trim() && <p className="muted">{t("customers_not_found")}</p>}
-            <button type="button" className="button" onClick={() => setCreating(true)}><Icon name="plus" />{t("customer_new")}</button>
-          </>
-        )}
+        <CustomerPicker customer={customer} onPick={setCustomer} />
         <TextField label={t("sale_note")} aside={t("optional")} maxLength={MAX_SALE_NOTE} value={note} onText={setNote} note={t("sale_note_hint")} />
         <Foot saving={saving} onClose={onClose} />
       </form>
-      {creating && <CustomerDialog customer={null} start={text.trim()} onClose={() => setCreating(false)} onSaved={(saved) => { pick(saved); setCreating(false); }} />}
     </Modal>
   );
 }

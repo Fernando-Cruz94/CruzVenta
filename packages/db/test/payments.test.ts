@@ -53,6 +53,9 @@ afterEach(() => {
   rmSync(folder, { recursive: true, force: true });
 });
 
+/** Nothing came in for orders. */
+const none = { advances: 0, advancesBack: 0 };
+
 describe("cards, transfers and combined payments", () => {
   it("keeps how it was paid, and only the cash is in the drawer", async () => {
     const card = await sell(5000, [by("card", 10_000, "NIO", " 0045 ")]);
@@ -66,7 +69,7 @@ describe("cards, transfers and combined payments", () => {
     const report = await count(11_700, 500);
     expect(report.currencies.map((row) => row.counted - row.expected)).toEqual([0, 0]);
     expect(report.others).toEqual([
-      { method: "card", currency: "NIO", count: 2, sales: 20_000, refunds: 0 }, { method: "transfer", currency: "USD", count: 1, sales: 274, refunds: 0 }]);
+      { method: "card", currency: "NIO", count: 2, sales: 20_000, refunds: 0, ...none }, { method: "transfer", currency: "USD", count: 1, sales: 274, refunds: 0, ...none }]);
     await checkAll();
   });
 
@@ -78,7 +81,7 @@ describe("cards, transfers and combined payments", () => {
     expect(await store.sales.count()).toBe(0);
     const [sale] = await Promise.all([1, 2].map(() => store.sales.complete(id, { tenders: [by("card", 2000)], changeCurrency: "NIO" }, 2000)));
     expect(sale!.payments).toHaveLength(1);
-    await expect(driver.batch([{ sql: `INSERT INTO payments SELECT 'x', sale_id, 'change', method, currency, exchange_rate, 1, 1, created_at, updated_at, device_id, '' FROM payments` }])).rejects.toThrow("Change is always cash");
+    await expect(driver.batch([{ sql: `INSERT INTO payments SELECT 'x', sale_id, 'change', method, currency, exchange_rate, 1, 1, created_at, updated_at, device_id, '', NULL FROM payments` }])).rejects.toThrow("Change is always cash");
   });
 
   it("gives back to the card up to what was paid with it, and the rest in cash", async () => {
@@ -92,7 +95,7 @@ describe("cards, transfers and combined payments", () => {
     expect(all.refunds[1]).toMatchObject({ amount: 8000, total: 16_000, back: { amount: 8000 } });
     expect([all.cancelled, backOptions(all), await drawer("NIO")]).toEqual([true, [], 0]);
     const report = await count(0, 0);
-    expect(report.others).toEqual([{ method: "card", currency: "NIO", count: 1, sales: 12_000, refunds: 12_000 }]);
+    expect(report.others).toEqual([{ method: "card", currency: "NIO", count: 1, sales: 12_000, refunds: 12_000, ...none }]);
     await checkAll();
   });
 

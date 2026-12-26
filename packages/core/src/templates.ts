@@ -42,7 +42,7 @@ export const COUNTRIES: readonly CountryTemplate[] = list.map(([code, currency, 
 
 /** Kinds of shop, with the parts of the program each one does not need at first. The names of their categories are in the catalogs. */
 export const SHOPS = {
-  grocery: ["customers"],
+  grocery: ["customers", "orders"],
   food: ["customers"],
   clothes: ["expiry"],
   hardware: ["expiry"],

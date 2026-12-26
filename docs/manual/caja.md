@@ -21,6 +21,10 @@ Si le pagas a un proveedor por mercancía o por una deuda, anótalo mejor en [Co
 
 Elige el motivo y escribe la cantidad. Si eliges **Otro**, escribe para qué fue. Un movimiento guardado no se borra: si te equivocas, anota el contrario. Un gasto se cancela en **Compras y gastos**.
 
+## Abonos de pedidos y apartados
+
+Cada abono cuenta en el turno en que lo recibes, y cada abono devuelto, en el turno en que lo devuelves. En el corte salen aparte de las ventas: **Abonos recibidos** y **Abonos devueltos**. Al entregar, en la caja solo entra lo que faltaba. No los anotes también como **Entrada**. Más en [Cotizaciones, pedidos y apartados](pedidos-y-apartados.md).
+
 ## Cambiar moneda
 
 Sirve cuando cambias dólares por córdobas (o al revés) con dinero de la caja.

@@ -11,6 +11,7 @@ export type ActivityKind =
   | "product_new" | "product_price" | "product_changed" | "product_removed" | "category_changed"
   | "stock" | "stock_count" | "expiry_changed" | "shift_open" | "shift_close" | "cash_in" | "cash_out" | "exchange"
   | "purchase" | "expense" | "bill_paid" | "payment_undone" | "bill_cancelled" | "supplier_new" | "supplier_changed" | "supplier_removed" | "expenses_changed"
+  | "order_new" | "order_changed" | "order_paid" | "order_undone" | "order_cancelled" | "points_changed"
   | "customer_new" | "customer_changed" | "customer_removed" | "import" | "export"
   | "promotion_new" | "promotion_changed" | "promotion_removed" | "list_new" | "list_changed" | "list_removed" | "list_used" | "specials_changed"
   | "settings_changed" | "rate_changed" | "tax_changed"
@@ -40,7 +41,7 @@ export interface Activity {
   user: string | null;
   approvedBy: string | null;
   detail: ActivityDetail;
-  /** The number of the sale or the shift it is about. */
+  /** The number of the sale, the order or the shift it is about. */
   number: number | null;
 }
 export interface ActivityQuery {
@@ -259,9 +260,9 @@ export class Access {
     this.need("users");
     const params: SqlValue[] = [...(userId ? [userId] : []), limit];
     const rows = await this.driver.all<Omit<Activity, "detail"> & { detail: string }>(
-      `SELECT a.id, a.kind, a.created_at AS at, u.name AS user, o.name AS approvedBy, a.detail, COALESCE(s.number, t.number) AS number
+      `SELECT a.id, a.kind, a.created_at AS at, u.name AS user, o.name AS approvedBy, a.detail, IIF(a.kind LIKE 'order%', d.number, COALESCE(s.number, t.number)) AS number
         FROM activity a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN users o ON o.id = a.approved_by
-        LEFT JOIN sales s ON s.id = a.subject_id LEFT JOIN shifts t ON t.id = a.subject_id
+        LEFT JOIN sales s ON s.id = a.subject_id LEFT JOIN shifts t ON t.id = a.subject_id LEFT JOIN orders d ON d.id = a.subject_id
         WHERE 1 = 1${userId ? " AND a.user_id = ?" : ""}${important ? " AND a.kind <> 'sale'" : ""} ORDER BY a.created_at DESC, a.rowid DESC LIMIT ?`, params);
     return rows.map((row) => ({ ...row, detail: JSON.parse(row.detail) as ActivityDetail }));
   }

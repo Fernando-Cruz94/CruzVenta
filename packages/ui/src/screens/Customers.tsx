@@ -4,13 +4,14 @@ import { Icon } from "../components.tsx";
 import { useApp, useBack } from "../context.tsx";
 import { HomeTitle } from "./BillParts.tsx";
 import { CustomerDialog, CustomerView } from "./CustomerDialogs.tsx";
+import { PointsRuleDialog } from "./PointsDialogs.tsx";
 
 const PAGE = 50;
-type Dialog = { kind: "view" | "edit"; customer: Customer } | { kind: "new" };
+type Dialog = { kind: "view" | "edit"; customer: Customer } | { kind: "new" } | { kind: "points" };
 
 /** The people who buy, with what each one bought. */
 export function Customers() {
-  const { store, go, t } = useApp();
+  const { store, go, t, allow } = useApp();
   useBack(true, () => go("home"));
   const [text, setText] = useState("");
   const [limit, setLimit] = useState(PAGE);
@@ -36,6 +37,7 @@ export function Customers() {
       <div className="stack narrow">
         <HomeTitle title={t("customers")} onBack={() => go("home")} />
         <button type="button" className="button primary large" onClick={() => setDialog({ kind: "new" })}><Icon name="plus" />{t("customer_new")}</button>
+        <button type="button" className="button" onClick={() => void allow("promotions").then((yes) => { if (yes) setDialog({ kind: "points" }); })}>{t("points")}</button>
         {list?.any && <input className="input" type="search" autoComplete="off" placeholder={t("customer_search")} aria-label={t("customer_search")} value={text} onChange={(event) => { setText(event.target.value); setLimit(PAGE); }} />}
         {failed && <div className="empty"><p>{t("error_load")}</p><button type="button" className="button" onClick={() => void load()}>{t("retry")}</button></div>}
         {!failed && list && (
@@ -56,7 +58,8 @@ export function Customers() {
         )}
       </div>
       {dialog?.kind === "view" && <CustomerView customer={dialog.customer} onClose={() => setDialog(null)} onEdit={() => setDialog({ kind: "edit", customer: dialog.customer })} />}
-      {dialog && dialog.kind !== "view" && (
+      {dialog?.kind === "points" && <PointsRuleDialog onClose={() => setDialog(null)} />}
+      {dialog && (dialog.kind === "edit" || dialog.kind === "new") && (
         <CustomerDialog customer={dialog.kind === "edit" ? dialog.customer : null} start={dialog.kind === "new" && list && !list.items.length ? text.trim() : undefined} onClose={() => setDialog(null)}
           onSaved={() => { setDialog(null); void load(); }} onRemoved={() => { setDialog(null); void load(); }} />
       )}

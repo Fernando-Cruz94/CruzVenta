@@ -9,6 +9,8 @@ export * from "./errors.ts";
 export * from "./expiry.ts";
 export * from "./exports.ts";
 export * from "./imports.ts";
+export * from "./orders.ts";
+export * from "./points.ts";
 export * from "./prices.ts";
 export * from "./refunds.ts";
 export * from "./reports.ts";

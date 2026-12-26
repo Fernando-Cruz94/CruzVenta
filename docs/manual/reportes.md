@@ -7,6 +7,7 @@ Muestra cómo va el día:
 - las ventas y la ganancia de hoy;
 - si hay un turno abierto;
 - los productos por acabarse, y los vencidos o por vencer;
+- los [pedidos por entregar y los apartados vencidos](pedidos-y-apartados.md);
 - cuánto debes y los gastos del mes por anotar;
 - botones para vender, hacer el corte, ver las ventas, anotar [compras y gastos](compras.md) y abrir los reportes, los [clientes](clientes.md), las [promociones](promociones.md), los [vencimientos](vencimientos.md), las [etiquetas y el catálogo](etiquetas-y-catalogo.md) y [Excel](excel.md).
 
@@ -30,6 +31,8 @@ Si usas PIN, un cajero sin permiso para ver costos solo ve cuántas ventas hubo.
 - **Cobrado:** el total de las ventas antes de restar devoluciones.
 
 **Cómo se calcula** muestra cada parte. Comprar mercancía no se resta aquí: su costo se resta cuando la vendes. Las diferencias de un conteo tampoco se restan; si algo se dañó o se perdió, anótalo como merma.
+
+Un pedido o un apartado cuenta como venta el día en que se entrega, no cuando se recibe cada abono. Los puntos usados se restan de lo vendido, como un descuento.
 
 Una devolución cuenta el día en que se hizo, aunque la venta sea de otro día. Por eso un día puede salir en negativo.
 

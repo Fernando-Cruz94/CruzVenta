@@ -6,6 +6,7 @@ import type { Access } from "./access.ts";
 import type { SqlDriver, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
 import { insertRow, moveStock, OPEN_SHIFT, saveOnce } from "./rows.ts";
+import type { Points } from "./points.ts";
 import type { SaleDetail } from "./sales.ts";
 
 export interface RefundItem {
@@ -97,13 +98,15 @@ export class Refunds {
   private readonly driver: SqlDriver;
   private readonly deviceId: string;
   private readonly access: Access;
+  private readonly points: Points;
   private readonly getBusiness: () => Promise<Business | null>;
   private readonly getSale: (id: string) => Promise<SaleDetail | null>;
 
-  constructor(driver: SqlDriver, deviceId: string, access: Access, getBusiness: () => Promise<Business | null>, getSale: (id: string) => Promise<SaleDetail | null>) {
+  constructor(driver: SqlDriver, deviceId: string, access: Access, points: Points, getBusiness: () => Promise<Business | null>, getSale: (id: string) => Promise<SaleDetail | null>) {
     this.driver = driver;
     this.deviceId = deviceId;
     this.access = access;
+    this.points = points;
     this.getBusiness = getBusiness;
     this.getSale = getSale;
   }
@@ -137,6 +140,7 @@ export class Refunds {
           back_method: back?.method ?? null, back_currency: back?.currency ?? null, back_amount: back?.amount ?? 0, back_base: back?.base ?? 0,
         }, now, this.deviceId),
         ...items.flatMap((item) => this.line(id, sale, item, now)),
+        ...await this.points.ofRefund(id, sale, sale.total - sale.refunded - amounts.total, left.every((one) => items.some((item) => item.lineId === one.lineId && item.quantity === one.quantity)), now),
         this.access.log(input.kind, saleId, back ? { amount: amounts.total, currency: sale.baseCurrency } : { amount: amounts.amount, currency: input.currency }, by, now),
       ];
     });

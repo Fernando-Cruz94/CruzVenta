@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { crossValues, MAX_NAME, MAX_VARIANTS, readValues, variantLabel, variantName, type Product, type VariantGroup } from "@cruzventa/core";
+import { freeStock, crossValues, MAX_NAME, MAX_VARIANTS, readValues, variantLabel, variantName, type Product, type VariantGroup } from "@cruzventa/core";
 import { Icon, Modal, SelectField, TextField } from "../components.tsx";
 import { useApp } from "../context.tsx";
 import { focusFirstError, useSaving } from "../form.ts";
@@ -41,7 +41,7 @@ export function VariantChoice({ groupId, priceAt, onClose, onPick }: {
       <div className="choices two">
         {data.products.map((product) => (
           <button key={product.id} type="button" className="button" onClick={() => onPick(product)}>
-            <span>{product.variant}{uses("stock") && product.stock !== null && <small className={product.stock > 0 ? "muted" : "loss"}>{stockText(product.stock, product.unit)}</small>}</span>
+            <span>{product.variant}{uses("stock") && product.stock !== null && <small className={freeStock(product)! > 0 ? "muted" : "loss"}>{stockText(freeStock(product)!, product.unit)}</small>}</span>
             <b>{money.show(priceAt(product), business.baseCurrency)}</b>
           </button>
         ))}

@@ -7,7 +7,7 @@ import { focusFirstError, issueKey, useSaving } from "../form.ts";
 import { useQuantity } from "../quantity.ts";
 import { useMoney, useSaveId } from "./ShiftDialogs.tsx";
 
-export const soldName = (line: SaleLine) => (line.presentationName ? `${line.name} · ${line.presentationName}` : line.name);
+export const soldName = (line: Pick<SaleLine, "name" | "presentationName">) => (line.presentationName ? `${line.name} · ${line.presentationName}` : line.name);
 
 /** Gives money back, for some products or for all that is left of the sale. */
 export function RefundDialog({ sale, kind, onClose, onSaved, onChanged }: {

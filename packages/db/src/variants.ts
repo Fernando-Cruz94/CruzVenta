@@ -5,7 +5,7 @@ import {
 import type { Access } from "./access.ts";
 import type { SqlDriver, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
-import { insertRow, marks, moveStock, startTracking, stockOf } from "./rows.ts";
+import { insertRow, marks, moveStock, reservedOf, startTracking, stockOf } from "./rows.ts";
 
 export interface VariantsInput {
   firstName: string;
@@ -53,7 +53,7 @@ export class Variants {
 
   async summaries(groupIds: readonly string[]): Promise<Map<string, GroupSummary>> {
     if (!groupIds.length) return new Map();
-    const rows = await this.driver.all<GroupSummary>(`SELECT g.id, g.name, COUNT(*) AS count, MIN(p.price) AS minPrice, MAX(p.price) AS maxPrice, SUM(CASE p.tracked WHEN 1 THEN ${stockOf("p.id")} END) AS stock
+    const rows = await this.driver.all<GroupSummary>(`SELECT g.id, g.name, COUNT(*) AS count, MIN(p.price) AS minPrice, MAX(p.price) AS maxPrice, SUM(CASE p.tracked WHEN 1 THEN ${stockOf("p.id")} - ${reservedOf("p.id")} END) AS stock
       FROM product_groups g JOIN products p ON p.group_id = g.id AND p.deleted_at IS NULL WHERE g.id IN (${marks(groupIds)}) GROUP BY g.id`, [...groupIds]);
     return new Map(rows.map((row) => [row.id, row]));
   }

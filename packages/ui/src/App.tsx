@@ -14,6 +14,7 @@ import { Excel } from "./screens/Excel.tsx";
 import { Expiry } from "./screens/Expiry.tsx";
 import { Home } from "./screens/Home.tsx";
 import { Inventory } from "./screens/Inventory.tsx";
+import { Orders } from "./screens/Orders.tsx";
 import { ApprovalDialog, LockScreen } from "./screens/Pin.tsx";
 import { Print } from "./screens/Print.tsx";
 import { Products } from "./screens/Products.tsx";
@@ -82,14 +83,14 @@ export function App({ platform }: { platform: Platform }) {
 const showAbove = (element: HTMLElement | null) => element?.showPopover();
 
 /** These are opened from the start screen, so the menu fits on small screens. */
-const FROM_HOME = ["reports", "bills", "customers", "excel", "promotions", "expiry", "print"] as const;
+const FROM_HOME = ["reports", "bills", "customers", "excel", "promotions", "expiry", "print", "orders"] as const;
 type FromHome = (typeof FROM_HOME)[number];
 const isFromHome = (screen: Screen): screen is FromHome => (FROM_HOME as readonly string[]).includes(screen);
 const SCREENS: Array<{ id: Exclude<Screen, FromHome>; label: MessageKey }> = [
   { id: "sell", label: "nav_sell" }, { id: "home", label: "nav_home" }, { id: "products", label: "nav_products" }, { id: "stock", label: "nav_stock" }, { id: "cash", label: "nav_cash" },
   { id: "sales", label: "nav_sales" }, { id: "settings", label: "nav_settings" },
 ];
-const VIEWS: Record<Screen, () => ReactNode> = { home: Home, reports: Reports, bills: Bills, customers: Customers, excel: Excel, promotions: Promotions, expiry: Expiry, print: Print, sell: Sell, products: Products, stock: Inventory, cash: Cash, sales: Sales, settings: Settings };
+const VIEWS: Record<Screen, () => ReactNode> = { home: Home, reports: Reports, bills: Bills, customers: Customers, excel: Excel, promotions: Promotions, expiry: Expiry, print: Print, orders: Orders, sell: Sell, products: Products, stock: Inventory, cash: Cash, sales: Sales, settings: Settings };
 
 function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
   const { store } = loaded;

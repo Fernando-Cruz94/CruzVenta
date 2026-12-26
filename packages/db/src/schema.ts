@@ -366,6 +366,96 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
     `CREATE TRIGGER expiry_dates_out AFTER INSERT ON stock_movements WHEN NEW.quantity < 0
       BEGIN ${settleExpirySql("NEW.product_id")}; END`,
   ],
+  // 12: quotes, orders and layaways, and the points of the customers.
+  [
+    // A sale kept for later with its prices. When it is delivered, the sale has its same id.
+    `CREATE TABLE orders (
+      id TEXT PRIMARY KEY, number INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('quote', 'order', 'layaway')),
+      state TEXT NOT NULL CHECK (state IN ('open', 'done', 'cancelled')), ready INTEGER NOT NULL DEFAULT 0 CHECK (ready IN (0, 1)),
+      customer_id TEXT REFERENCES customers (id), day TEXT, place TEXT NOT NULL, note TEXT NOT NULL, closed_at TEXT, close_note TEXT NOT NULL DEFAULT '',
+      base_currency TEXT NOT NULL, prices_include_tax INTEGER NOT NULL CHECK (prices_include_tax IN (0, 1)), total INTEGER NOT NULL CHECK (total >= 0), tax INTEGER NOT NULL CHECK (tax >= 0),
+      discount INTEGER NOT NULL CHECK (discount >= 0), promoted INTEGER NOT NULL CHECK (promoted >= 0), price_list TEXT, ${stamps},
+      UNIQUE (device_id, number), CHECK (kind = 'quote' OR customer_id IS NOT NULL), CHECK ((state = 'open') = (closed_at IS NULL)))`,
+    `CREATE INDEX orders_state ON orders (state, kind, day)`,
+    `CREATE INDEX orders_customer ON orders (customer_id) WHERE customer_id IS NOT NULL`,
+    `CREATE TABLE order_lines (
+      id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders (id), position INTEGER NOT NULL, product_id TEXT REFERENCES products (id),
+      presentation_id TEXT REFERENCES product_presentations (id), presentation_name TEXT, name TEXT NOT NULL, price INTEGER NOT NULL CHECK (price >= 0), regular_price INTEGER,
+      quantity INTEGER NOT NULL CHECK (quantity > 0), units INTEGER NOT NULL CHECK (units > 0), tax_name TEXT, tax_rate INTEGER NOT NULL,
+      tax INTEGER NOT NULL CHECK (tax >= 0), total INTEGER NOT NULL CHECK (total >= 0), discount INTEGER NOT NULL CHECK (discount >= 0), ${stamps})`,
+    `CREATE INDEX order_lines_order ON order_lines (order_id, position)`,
+    `CREATE TABLE order_promotions (
+      id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders (id), order_line_id TEXT REFERENCES order_lines (id),
+      promotion_id TEXT NOT NULL REFERENCES promotions (id), name TEXT NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0), ${stamps})`,
+    `CREATE INDEX order_promotions_order ON order_promotions (order_id)`,
+    // Money received before the sale. Giving it back is a new record with the same amount.
+    `CREATE TABLE order_payments (
+      id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders (id), shift_id TEXT NOT NULL REFERENCES shifts (id), kind TEXT NOT NULL CHECK (kind IN ('in', 'back')),
+      back_of TEXT UNIQUE REFERENCES order_payments (id), method TEXT NOT NULL, currency TEXT NOT NULL, exchange_rate INTEGER NOT NULL CHECK (exchange_rate > 0),
+      amount INTEGER NOT NULL CHECK (amount > 0), base_amount INTEGER NOT NULL CHECK (base_amount >= 0), reference TEXT NOT NULL, ${stamps}, CHECK ((kind = 'back') = (back_of IS NOT NULL)))`,
+    `CREATE INDEX order_payments_order ON order_payments (order_id)`,
+    `CREATE INDEX order_payments_shift ON order_payments (shift_id)`,
+    // What is kept aside right now. It is still in the shop, so it is not a movement of the stock.
+    `CREATE TABLE reservations (
+      order_id TEXT NOT NULL REFERENCES orders (id), product_id TEXT NOT NULL REFERENCES products (id), quantity INTEGER NOT NULL CHECK (quantity > 0), PRIMARY KEY (order_id, product_id))`,
+    `CREATE INDEX reservations_product ON reservations (product_id, quantity)`,
+    `CREATE TRIGGER order_payments_open BEFORE INSERT ON order_payments
+      WHEN EXISTS (SELECT 1 FROM shift_closings WHERE shift_id = NEW.shift_id) OR (SELECT state FROM orders WHERE id = NEW.order_id) <> 'open'
+      BEGIN SELECT RAISE(ABORT, 'It is not open'); END`,
+    `CREATE TRIGGER order_payments_not_more BEFORE INSERT ON order_payments
+      WHEN NEW.kind = 'in' AND (SELECT COALESCE(SUM(CASE kind WHEN 'in' THEN base_amount ELSE -base_amount END), 0) FROM order_payments WHERE order_id = NEW.order_id)
+        >= (SELECT total FROM orders WHERE id = NEW.order_id)
+      BEGIN SELECT RAISE(ABORT, 'It is already paid'); END`,
+    `CREATE TRIGGER order_payments_same_back BEFORE INSERT ON order_payments
+      WHEN NEW.kind = 'back' AND NOT EXISTS (SELECT 1 FROM order_payments p WHERE p.id = NEW.back_of AND p.kind = 'in' AND p.order_id = NEW.order_id
+        AND p.method = NEW.method AND p.currency = NEW.currency AND p.amount = NEW.amount AND p.base_amount = NEW.base_amount)
+      BEGIN SELECT RAISE(ABORT, 'It gives back something else'); END`,
+    `CREATE TRIGGER orders_closed BEFORE UPDATE ON orders WHEN OLD.state <> 'open' OR NEW.id <> OLD.id OR NEW.total <> OLD.total OR NEW.tax <> OLD.tax OR NEW.number <> OLD.number
+      BEGIN SELECT RAISE(ABORT, 'This order cannot change'); END`,
+    `CREATE TRIGGER orders_done BEFORE UPDATE OF state ON orders WHEN NEW.state = 'done' AND NOT EXISTS (SELECT 1 FROM sales WHERE id = NEW.id)
+      BEGIN SELECT RAISE(ABORT, 'It has no sale'); END`,
+    // Nobody's money stays in something that does not exist any more.
+    `CREATE TRIGGER orders_cancelled BEFORE UPDATE OF state ON orders WHEN NEW.state = 'cancelled'
+      AND EXISTS (SELECT 1 FROM order_payments p WHERE p.order_id = NEW.id AND p.kind = 'in' AND NOT EXISTS (SELECT 1 FROM order_payments b WHERE b.back_of = p.id))
+      BEGIN SELECT RAISE(ABORT, 'It still has money'); END`,
+    `CREATE TRIGGER orders_no_delete BEFORE DELETE ON orders BEGIN SELECT RAISE(ABORT, 'This order cannot change'); END`,
+    `CREATE TRIGGER sales_order_open BEFORE INSERT ON sales WHEN EXISTS (SELECT 1 FROM orders WHERE id = NEW.id AND state <> 'open')
+      BEGIN SELECT RAISE(ABORT, 'This order is already closed'); END`,
+    `CREATE TRIGGER open_sales_not_ordered BEFORE INSERT ON open_sales WHEN EXISTS (SELECT 1 FROM orders WHERE id = NEW.id)
+      BEGIN SELECT RAISE(ABORT, 'This sale is already an order'); END`,
+    ...["order_lines", "order_promotions", "order_payments"].flatMap((table) => ["UPDATE", "DELETE"].map((action) =>
+      `CREATE TRIGGER ${table}_no_${action.toLowerCase()} BEFORE ${action} ON ${table} BEGIN SELECT RAISE(ABORT, 'This record cannot change'); END`)),
+    // Of a delivered order, what had already been received. That money was counted in the shift it came in.
+    `ALTER TABLE payments ADD COLUMN order_payment_id TEXT REFERENCES order_payments (id)`,
+    `CREATE UNIQUE INDEX payments_order ON payments (order_payment_id) WHERE order_payment_id IS NOT NULL`,
+    `DROP VIEW drawer`,
+    `CREATE VIEW drawer AS
+      SELECT shift_id, kind, currency, CASE kind WHEN 'out' THEN -amount ELSE amount END AS amount FROM cash_movements
+      UNION ALL
+      SELECT s.shift_id, 'sale', p.currency, CASE p.kind WHEN 'received' THEN p.amount ELSE -p.amount END
+        FROM sales s JOIN payments p ON p.sale_id = s.id WHERE p.method = 'cash' AND p.order_payment_id IS NULL AND s.shift_id IS NOT NULL
+      UNION ALL
+      SELECT shift_id, 'refund', currency, -amount FROM refunds WHERE method = 'cash'
+      UNION ALL
+      SELECT shift_id, IIF(kind = 'in', 'advance', 'advance_back'), currency, IIF(kind = 'in', amount, -amount) FROM order_payments WHERE method = 'cash'`,
+    // Points: always the sum of these rows.
+    `ALTER TABLE business ADD COLUMN points_per INTEGER CHECK (points_per > 0)`,
+    `ALTER TABLE business ADD COLUMN point_value INTEGER CHECK (point_value > 0)`,
+    `ALTER TABLE open_sales ADD COLUMN points INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0)`,
+    `ALTER TABLE sales ADD COLUMN points INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0)`,
+    `ALTER TABLE sales ADD COLUMN points_off INTEGER NOT NULL DEFAULT 0 CHECK (points_off >= 0)`,
+    `CREATE TABLE point_movements (
+      id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers (id), kind TEXT NOT NULL CHECK (kind IN ('earned', 'used', 'lost', 'back', 'adjust')),
+      points INTEGER NOT NULL CHECK (points <> 0), sale_id TEXT REFERENCES sales (id), refund_id TEXT REFERENCES refunds (id), note TEXT NOT NULL, ${stamps},
+      CHECK ((kind = 'adjust') = (sale_id IS NULL)), CHECK (kind = 'adjust' OR (kind IN ('earned', 'back')) = (points > 0)))`,
+    `CREATE INDEX point_movements_customer ON point_movements (customer_id, created_at, points)`,
+    `CREATE UNIQUE INDEX point_movements_sale ON point_movements (sale_id, kind) WHERE kind IN ('earned', 'used', 'back')`,
+    `CREATE TRIGGER point_movements_not_more BEFORE INSERT ON point_movements
+      WHEN NEW.kind = 'used' AND (SELECT COALESCE(SUM(points), 0) FROM point_movements WHERE customer_id = NEW.customer_id) + NEW.points < 0
+      BEGIN SELECT RAISE(ABORT, 'There are not enough points'); END`,
+    ...["UPDATE", "DELETE"].map((action) => `CREATE TRIGGER point_movements_no_${action.toLowerCase()} BEFORE ${action} ON point_movements
+      BEGIN SELECT RAISE(ABORT, 'Points cannot change'); END`),
+  ],
 ];
 
 export class SchemaError extends Error {

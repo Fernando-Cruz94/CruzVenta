@@ -46,5 +46,6 @@ En **Qué usa tu negocio**, quita la marca de lo que no necesites:
 | Vencimientos | Las fechas de vencimiento y sus avisos. También se ocultan si apagas Inventario |
 | Variantes y combos | Los botones para crearlos. Los que ya hiciste se siguen vendiendo igual |
 | Etiquetas y catálogo | Las etiquetas con código de barras y el catálogo en PDF |
+| Cotizaciones, pedidos y apartados | Esa pantalla, sus avisos y el botón "Guardar para después". Termina antes los pendientes: sus productos siguen separados |
 
 **No se borra nada.** Al encenderlo otra vez, todo sigue ahí. Mientras el inventario está apagado, cada venta sigue descontando los productos que ya llevaban existencias. Los reportes siguen mostrando lo que ya anotaste.

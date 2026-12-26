@@ -70,10 +70,12 @@ export class Customers {
     const by = this.access.need("customer_remove");
     const [customer] = await this.driver.all<{ name: string }>(`SELECT name FROM customers WHERE id = ? AND deleted_at IS NULL`, [id]);
     if (!customer) throw new StoreError("not_found");
+    // Somebody's money or products are waiting under that name.
+    if ((await this.driver.all(`SELECT 1 FROM orders WHERE customer_id = ? AND state = 'open' AND kind <> 'quote' LIMIT 1`, [id])).length) throw new StoreError("orders_open");
     const now = new Date().toISOString();
     await this.driver.batch([
       { sql: `UPDATE customers SET deleted_at = ?, updated_at = ?, device_id = ? WHERE id = ?`, params: [now, now, this.deviceId, id] },
-      { sql: `UPDATE open_sales SET customer_id = NULL WHERE customer_id = ?`, params: [id] },
+      { sql: `UPDATE open_sales SET customer_id = NULL, points = 0 WHERE customer_id = ?`, params: [id] },
       this.access.log("customer_removed", id, customer, by, now),
     ]);
   }

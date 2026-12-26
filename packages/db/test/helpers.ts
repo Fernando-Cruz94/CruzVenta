@@ -16,7 +16,8 @@ export async function checkDrawer(db: SqlDriver) {
   expect(await db.all(`SELECT c.shift_id, c.currency FROM shift_counts c WHERE c.expected <>
     (SELECT COALESCE(SUM(CASE kind WHEN 'out' THEN -amount ELSE amount END), 0) FROM cash_movements m WHERE m.shift_id = c.shift_id AND m.currency = c.currency)
     + (SELECT COALESCE(SUM(CASE p.kind WHEN 'change' THEN -p.amount ELSE p.amount END), 0) FROM payments p, sales s
-        WHERE s.id = p.sale_id AND p.method = 'cash' AND s.shift_id = c.shift_id AND p.currency = c.currency)
+        WHERE s.id = p.sale_id AND p.method = 'cash' AND p.order_payment_id IS NULL AND s.shift_id = c.shift_id AND p.currency = c.currency)
+    + (SELECT COALESCE(SUM(CASE kind WHEN 'back' THEN -amount ELSE amount END), 0) FROM order_payments o WHERE o.method = 'cash' AND o.shift_id = c.shift_id AND o.currency = c.currency)
     - (SELECT COALESCE(SUM(amount), 0) FROM refunds r WHERE r.shift_id = c.shift_id AND r.currency = c.currency)`)).toEqual([]);
   expect(await db.all(`SELECT c.shift_id FROM shift_counts c WHERE c.counted <> c.other
     + (SELECT COALESCE(SUM(value * quantity), 0) FROM shift_count_pieces p WHERE p.shift_id = c.shift_id AND p.currency = c.currency)`)).toEqual([]);
@@ -108,4 +109,25 @@ export async function checkBills(db: SqlDriver, store: Store) {
   const spent = list.filter((bill) => bill.kind === "expense" && !bill.cancelled && bill.baseCurrency === "NIO").reduce((sum, bill) => sum + bill.baseTotal, 0);
   expect(report.expenses.reduce((sum, one) => sum + one.amount, 0)).toBe(spent);
   if (report.profit !== null) expect(realProfit(report)).toBe(report.profit - spent - report.waste - report.house);
+}
+
+/** Everything that must be true of quotes, orders, layaways and points, at any moment. */
+export async function checkOrders(db: SqlDriver) {
+  expect(await db.all(`SELECT o.id FROM orders o JOIN order_lines l ON l.order_id = o.id GROUP BY o.id HAVING o.total <> SUM(l.total) OR o.tax <> SUM(l.tax) OR o.discount <> SUM(l.discount)`)).toEqual([]);
+  expect(await db.all(`SELECT id FROM orders o WHERE promoted <> (SELECT COALESCE(SUM(amount), 0) FROM order_promotions p WHERE p.order_id = o.id)`)).toEqual([]);
+  // Delivered means sold, once and for the same money. Anything else was not sold.
+  expect(await db.all(`SELECT o.id FROM orders o LEFT JOIN sales s ON s.id = o.id WHERE (o.state = 'done') <> (s.id IS NOT NULL) OR s.total <> o.total OR s.tax <> o.tax OR s.discount <> o.discount`)).toEqual([]);
+  // The money received is still there, went back exactly as it came, or is in the sale: only one of the three.
+  expect(await db.all(`SELECT p.id FROM order_payments p JOIN orders o ON o.id = p.order_id WHERE p.kind = 'in'
+    AND (SELECT COUNT(*) FROM order_payments b WHERE b.back_of = p.id) + (SELECT COUNT(*) FROM payments s WHERE s.order_payment_id = p.id AND s.sale_id = o.id AND s.kind = 'received'
+      AND s.method = p.method AND s.currency = p.currency AND s.amount = p.amount AND s.base_amount = p.base_amount AND s.exchange_rate = p.exchange_rate) <> (o.state <> 'open')
+    AND NOT (o.state = 'open' AND (SELECT COUNT(*) FROM order_payments b WHERE b.back_of = p.id) = 1)`)).toEqual([]);
+  expect(await db.all(`SELECT id FROM orders WHERE kind = 'quote' AND id IN (SELECT order_id FROM order_payments)`)).toEqual([]);
+  // Products are kept aside only while it is open.
+  expect(await db.all(`SELECT r.order_id FROM reservations r JOIN orders o ON o.id = r.order_id WHERE o.state <> 'open' OR o.kind = 'quote'`)).toEqual([]);
+  expect(await db.all(`SELECT o.id FROM orders o WHERE o.state = 'open' AND o.kind <> 'quote' AND EXISTS (SELECT 1 FROM order_lines l WHERE l.order_id = o.id AND l.product_id IS NOT NULL)
+    AND NOT EXISTS (SELECT 1 FROM reservations r WHERE r.order_id = o.id)`)).toEqual([]);
+  // Points used are the ones of the sale, and nothing takes back more than what it gave.
+  expect(await db.all(`SELECT s.id FROM sales s WHERE s.points <> -(SELECT COALESCE(SUM(points), 0) FROM point_movements p WHERE p.sale_id = s.id AND p.kind = 'used') OR s.points_off > s.discount`)).toEqual([]);
+  expect(await db.all(`SELECT sale_id FROM point_movements WHERE sale_id IS NOT NULL GROUP BY sale_id HAVING SUM(IIF(kind IN ('earned', 'lost'), points, 0)) < 0 OR SUM(IIF(kind IN ('used', 'back'), points, 0)) > 0`)).toEqual([]);
 }
