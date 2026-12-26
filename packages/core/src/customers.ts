@@ -9,6 +9,8 @@ export interface CustomerInput {
 }
 export interface Customer extends CustomerInput {
   id: string;
+  /** The list of prices for everything this customer buys. */
+  priceListId: string | null;
 }
 
 /** A supplier and a customer are written down in the same way. */

@@ -1,7 +1,7 @@
 import type { BillKind, Method, Minor, OtherMethod, Source, Unit } from "@cruzventa/core";
 import { doneBy, type Access } from "./access.ts";
 import type { SqlDriver } from "./driver.ts";
-import { stockOf } from "./rows.ts";
+import { costOf, stockOf } from "./rows.ts";
 
 export const EXPORTS = ["sales", "bills", "products", "customers"] as const;
 export type ExportKind = (typeof EXPORTS)[number];
@@ -99,7 +99,7 @@ export class Exports {
   async products(): Promise<ProductsExport> {
     this.access.need("excel");
     const [products, presentations] = await Promise.all([
-      this.driver.all<ProductsExport["products"][number]>(`SELECT p.name, p.code, c.name AS category, p.price, p.cost, t.name AS tax, p.unit, CASE p.tracked WHEN 1 THEN ${stockOf("p.id")} END AS stock, p.min_stock AS minStock
+      this.driver.all<ProductsExport["products"][number]>(`SELECT p.name, p.code, c.name AS category, p.price, ${costOf("p")} AS cost, t.name AS tax, p.unit, CASE p.tracked WHEN 1 THEN ${stockOf("p.id")} END AS stock, p.min_stock AS minStock
         FROM products p LEFT JOIN categories c ON c.id = p.category_id AND c.deleted_at IS NULL LEFT JOIN taxes t ON t.id = p.tax_id AND t.deleted_at IS NULL WHERE p.deleted_at IS NULL ORDER BY p.name_search, p.id`),
       this.driver.all<ProductsExport["presentations"][number]>(`SELECT p.name AS product, v.name, v.units, v.price, v.code FROM product_presentations v JOIN products p ON p.id = v.product_id
         WHERE v.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY p.name_search, p.id, v.position`),

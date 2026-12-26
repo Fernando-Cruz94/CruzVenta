@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { checkCustomer, MAX_SALE_NOTE, type Customer } from "@cruzventa/core";
+import { checkCustomer, MAX_SALE_NOTE, type Customer, type PriceList } from "@cruzventa/core";
 import type { CustomerSummary, OpenSale, Sale, SaleCustomer, SaleDetail } from "@cruzventa/db";
 import { useDates } from "../backup.ts";
-import { Icon, Modal, TextField } from "../components.tsx";
+import { Icon, Modal, SelectField, TextField } from "../components.tsx";
 import { useApp } from "../context.tsx";
 import { focusFirstError, issueKey, useSaving } from "../form.ts";
 import { SaleDialog, SaleRows } from "./SaleDialog.tsx";
@@ -27,12 +27,15 @@ export function CustomerDialog({ customer, start, onClose, onSaved, onRemoved }:
   start?: string;
   onClose(): void; onSaved(customer: Customer): void; onRemoved?(): void;
 }) {
-  const { store, t, notify, ask, allow } = useApp();
+  const { store, t, notify, ask, allow, uses } = useApp();
   const { saving, run } = useSaving();
   const newId = useSaveId();
   const form = useRef<HTMLFormElement>(null);
   const isPhone = start !== undefined && /\d/.test(start) && !/\p{L}/u.test(start);
-  const [draft, setDraft] = useState({ name: customer?.name ?? (isPhone ? "" : start ?? ""), phone: customer?.phone ?? (isPhone ? start : ""), notes: customer?.notes ?? "" });
+  const [draft, setDraft] = useState({ name: customer?.name ?? (isPhone ? "" : start ?? ""), phone: customer?.phone ?? (isPhone ? start : ""), notes: customer?.notes ?? "", priceListId: customer?.priceListId ?? null });
+  const [lists, setLists] = useState<PriceList[]>([]);
+  const usesLists = uses("promos");
+  useEffect(() => { if (usesLists) store.prices.lists().then(setLists, console.error); }, [store, usesLists]);
   const [checked, setChecked] = useState(false);
   const issues = checked ? checkCustomer(draft) : {};
   function submit(event: FormEvent) {
@@ -53,6 +56,8 @@ export function CustomerDialog({ customer, start, onClose, onSaved, onRemoved }:
         <TextField label={t("product_name")} data-start maxLength={80} value={draft.name} onText={(name) => setDraft({ ...draft, name })} error={issues.name && t(issueKey(issues.name))} />
         <TextField label={t("business_phone")} aside={t("optional")} type="tel" maxLength={40} value={draft.phone} onText={(phone) => setDraft({ ...draft, phone })} />
         <TextField label={t("supplier_notes")} aside={t("optional")} maxLength={200} value={draft.notes} onText={(notes) => setDraft({ ...draft, notes })} />
+        {lists.length > 0 && <SelectField label={t("list_one")} note={t("customer_list_hint")} value={draft.priceListId ?? ""} onText={(id) => setDraft({ ...draft, priceListId: id || null })}
+          options={[{ value: "", label: t("list_usual") }, ...lists.map((one) => ({ value: one.id, label: one.name }))]} />}
         {customer && <button type="button" className="button danger" onClick={() => void remove()}>{t("customer_remove")}</button>}
         <Foot saving={saving} onClose={onClose} />
       </form>

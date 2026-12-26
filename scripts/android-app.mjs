@@ -34,8 +34,15 @@ export const row = (name) => page.locator(".product-row", { hasText: name });
 export async function tap(target) {
   // The keyboard moves everything while it opens: wait until the target stays in one place.
   let box = null;
-  for (let still = 0; still < 2;) {
-    await target.scrollIntoViewIfNeeded();
+  for (let still = 0, redrawn = 0; still < 2;) {
+    try {
+      await target.scrollIntoViewIfNeeded();
+    } catch (error) {
+      // The screen was drawn again just then: look for it once more.
+      if (!/not attached/.test(String(error)) || ++redrawn > 5) throw error;
+      still = 0;
+      continue;
+    }
     const now = await target.boundingBox();
     still = box && now && now.x === box.x && now.y === box.y ? still + 1 : 0;
     box = now;

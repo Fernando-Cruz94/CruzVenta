@@ -8,6 +8,8 @@
 4. Toca los billetes que recibiste o escribe la cantidad. **Exacto** pone justo el total.
 5. Revisa el **cambio** y toca **Terminar venta**.
 
+Si el producto tiene tallas o colores, elige cuál. Si es un combo, se descuenta del inventario lo que lleva dentro. Lo explica la página [Variantes y combos](variantes-y-combos.md).
+
 La primera vez del día, CruzVenta te pide abrir un turno. Lo explica la página [Caja](caja.md).
 
 Toda venta se paga completa. Si falta dinero, CruzVenta te dice cuánto y no la termina.
@@ -55,6 +57,10 @@ Si un producto tiene presentaciones, al tocarlo eliges cuál vendes. Si lees el 
 En los productos por peso o medida, toca el número de la venta para escribir la cantidad, como 0.75.
 
 Si vendes más de lo que hay anotado, aparece **En inventario** en rojo. Puedes terminar la venta.
+
+## Promociones y otros precios
+
+Las promociones y los precios por cantidad se aplican solos. Debajo de cada producto ves cuál se usó, y la venta avisa si falta poco para completar una. Lo explica la página [Promociones](promociones.md).
 
 ## Hacer un descuento
 

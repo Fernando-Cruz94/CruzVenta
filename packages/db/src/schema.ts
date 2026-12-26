@@ -1,4 +1,5 @@
 import type { SqlDriver, Statement } from "./driver.ts";
+import { settleExpirySql } from "./rows.ts";
 
 const audit = `created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, device_id TEXT NOT NULL`;
 
@@ -291,6 +292,79 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
     `ALTER TABLE business ADD COLUMN logo TEXT`,
     `ALTER TABLE business ADD COLUMN color TEXT NOT NULL DEFAULT 'navy'`,
     `ALTER TABLE business ADD COLUMN modules_off TEXT NOT NULL DEFAULT ''`,
+  ],
+  // 10: other prices. What was charged stays in the sale, so changing these never touches the past.
+  [
+    `CREATE TABLE price_lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, percent INTEGER NOT NULL CHECK (percent BETWEEN 0 AND 100000), ${audit})`,
+    `CREATE TABLE list_prices (
+      id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES price_lists (id), product_id TEXT NOT NULL REFERENCES products (id),
+      presentation_id TEXT REFERENCES product_presentations (id), price INTEGER NOT NULL CHECK (price >= 0), ${stamps})`,
+    `CREATE UNIQUE INDEX list_prices_one ON list_prices (product_id, list_id, COALESCE(presentation_id, ''))`,
+    `CREATE TABLE quantity_prices (
+      id TEXT PRIMARY KEY, product_id TEXT NOT NULL REFERENCES products (id), min_quantity INTEGER NOT NULL CHECK (min_quantity > 0),
+      price INTEGER NOT NULL CHECK (price >= 0), ${stamps}, UNIQUE (product_id, min_quantity))`,
+    `CREATE TABLE promotions (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('off', 'bundle', 'gift', 'total')),
+      value_kind TEXT NOT NULL CHECK (value_kind IN ('percent', 'amount')), value INTEGER NOT NULL CHECK (value >= 0),
+      buy INTEGER NOT NULL, get_units INTEGER NOT NULL, scope TEXT NOT NULL CHECK (scope IN ('all', 'category', 'products')),
+      category_id TEXT REFERENCES categories (id), reward_product_id TEXT REFERENCES products (id), reward_presentation_id TEXT REFERENCES product_presentations (id),
+      min_total INTEGER NOT NULL CHECK (min_total >= 0), from_day TEXT, to_day TEXT, days TEXT NOT NULL, active INTEGER NOT NULL CHECK (active IN (0, 1)), ${audit})`,
+    `CREATE TABLE promotion_items (
+      id TEXT PRIMARY KEY, promotion_id TEXT NOT NULL REFERENCES promotions (id), position INTEGER NOT NULL,
+      product_id TEXT NOT NULL REFERENCES products (id), presentation_id TEXT REFERENCES product_presentations (id), ${stamps})`,
+    `CREATE INDEX promotion_items_promotion ON promotion_items (promotion_id, position)`,
+    `ALTER TABLE customers ADD COLUMN price_list_id TEXT REFERENCES price_lists (id)`,
+    `ALTER TABLE open_sales ADD COLUMN price_list_id TEXT REFERENCES price_lists (id)`,
+    // The name of the list as it was. "promoted" is the part of the discount that came from promotions.
+    `ALTER TABLE sales ADD COLUMN price_list TEXT`,
+    `ALTER TABLE sales ADD COLUMN promoted INTEGER NOT NULL DEFAULT 0 CHECK (promoted >= 0)`,
+    `ALTER TABLE sale_lines ADD COLUMN regular_price INTEGER`,
+    // Without a line it was for the whole sale.
+    `CREATE TABLE sale_promotions (
+      id TEXT PRIMARY KEY, sale_id TEXT NOT NULL REFERENCES sales (id), sale_line_id TEXT UNIQUE REFERENCES sale_lines (id),
+      promotion_id TEXT NOT NULL REFERENCES promotions (id), name TEXT NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0), ${stamps})`,
+    `CREATE INDEX sale_promotions_sale ON sale_promotions (sale_id)`,
+    `CREATE INDEX sale_promotions_promotion ON sale_promotions (promotion_id)`,
+    ...["UPDATE", "DELETE"].map((action) => `CREATE TRIGGER sale_promotions_no_${action.toLowerCase()} BEFORE ${action} ON sale_promotions
+      BEGIN SELECT RAISE(ABORT, 'A finished sale cannot change'); END`),
+  ],
+  // 11: variants, combos and the dates things expire.
+  [
+    `CREATE TABLE product_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, first_name TEXT NOT NULL, second_name TEXT NOT NULL, ${stamps})`,
+    // A variant is a product like any other. These only say which group it is in.
+    `ALTER TABLE products ADD COLUMN group_id TEXT REFERENCES product_groups (id)`,
+    `ALTER TABLE products ADD COLUMN variant_first TEXT`,
+    `ALTER TABLE products ADD COLUMN variant_second TEXT`,
+    `ALTER TABLE products ADD COLUMN variant_position INTEGER NOT NULL DEFAULT 0`,
+    `CREATE INDEX products_group ON products (group_id, variant_position) WHERE group_id IS NOT NULL`,
+    `CREATE TABLE combo_items (
+      combo_id TEXT NOT NULL REFERENCES products (id), product_id TEXT NOT NULL REFERENCES products (id), position INTEGER NOT NULL,
+      quantity INTEGER NOT NULL CHECK (quantity > 0), ${stamps}, PRIMARY KEY (combo_id, product_id), CHECK (combo_id <> product_id))`,
+    `CREATE INDEX combo_items_product ON combo_items (product_id)`,
+    `CREATE TRIGGER products_combo_without_stock BEFORE UPDATE OF tracked ON products
+      WHEN NEW.tracked = 1 AND EXISTS (SELECT 1 FROM combo_items WHERE combo_id = NEW.id) BEGIN SELECT RAISE(ABORT, 'A combo has no stock of its own'); END`,
+    `CREATE TRIGGER combo_items_without_stock BEFORE INSERT ON combo_items
+      WHEN EXISTS (SELECT 1 FROM products WHERE id = NEW.combo_id AND tracked = 1) BEGIN SELECT RAISE(ABORT, 'A combo has no stock of its own'); END`,
+    // What a combo was made of when it was sold, so a return gives back exactly that.
+    `CREATE TABLE sale_line_parts (
+      id TEXT PRIMARY KEY, sale_line_id TEXT NOT NULL REFERENCES sale_lines (id), product_id TEXT NOT NULL REFERENCES products (id),
+      quantity INTEGER NOT NULL CHECK (quantity > 0), ${stamps}, UNIQUE (sale_line_id, product_id))`,
+    ...["UPDATE", "DELETE"].map((action) => `CREATE TRIGGER sale_line_parts_no_${action.toLowerCase()} BEFORE ${action} ON sale_line_parts
+      BEGIN SELECT RAISE(ABORT, 'A finished sale cannot change'); END`),
+    `ALTER TABLE stock_movements ADD COLUMN sale_part_id TEXT REFERENCES sale_line_parts (id)`,
+    `CREATE UNIQUE INDEX stock_movements_part ON stock_movements (sale_part_id) WHERE sale_part_id IS NOT NULL`,
+    // A combo that comes back moves several products.
+    `DROP INDEX stock_movements_refund`,
+    `CREATE UNIQUE INDEX stock_movements_refund ON stock_movements (refund_line_id, kind, product_id) WHERE refund_line_id IS NOT NULL`,
+    // Notes about what came in, not the stock. "remaining" is what is left with that date.
+    `CREATE TABLE expiry_dates (
+      id TEXT PRIMARY KEY, product_id TEXT NOT NULL REFERENCES products (id), day TEXT NOT NULL, quantity INTEGER NOT NULL CHECK (quantity > 0),
+      remaining INTEGER NOT NULL CHECK (remaining >= 0), purchase_line_id TEXT REFERENCES purchase_lines (id), ${stamps})`,
+    `CREATE INDEX expiry_dates_product ON expiry_dates (product_id, day) WHERE remaining > 0`,
+    `CREATE INDEX expiry_dates_day ON expiry_dates (day) WHERE remaining > 0`,
+    // Whatever goes out, for any reason, is taken from the first to expire.
+    `CREATE TRIGGER expiry_dates_out AFTER INSERT ON stock_movements WHEN NEW.quantity < 0
+      BEGIN ${settleExpirySql("NEW.product_id")}; END`,
   ],
 ];
 

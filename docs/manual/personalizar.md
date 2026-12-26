@@ -42,5 +42,9 @@ En **Qué usa tu negocio**, quita la marca de lo que no necesites:
 | Clientes | La lista de clientes y el botón "Cliente y nota" al vender |
 | Tarjeta y transferencia | Esas formas de pago al cobrar: solo queda efectivo |
 | Excel | Exportar datos e importar productos |
+| Promociones y otros precios | Promociones, listas de precios y precio por cantidad. Mientras está apagado, todo se vende al precio normal |
+| Vencimientos | Las fechas de vencimiento y sus avisos. También se ocultan si apagas Inventario |
+| Variantes y combos | Los botones para crearlos. Los que ya hiciste se siguen vendiendo igual |
+| Etiquetas y catálogo | Las etiquetas con código de barras y el catálogo en PDF |
 
 **No se borra nada.** Al encenderlo otra vez, todo sigue ahí. Mientras el inventario está apagado, cada venta sigue descontando los productos que ya llevaban existencias. Los reportes siguen mostrando lo que ya anotaste.

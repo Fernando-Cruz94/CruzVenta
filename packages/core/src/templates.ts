@@ -44,10 +44,10 @@ export const COUNTRIES: readonly CountryTemplate[] = list.map(([code, currency, 
 export const SHOPS = {
   grocery: ["customers"],
   food: ["customers"],
-  clothes: [],
-  hardware: [],
-  stationery: ["customers"],
-  services: ["stock"],
+  clothes: ["expiry"],
+  hardware: ["expiry"],
+  stationery: ["customers", "expiry"],
+  services: ["stock", "expiry"],
 } as const satisfies Record<string, readonly Module[]>;
 export type Shop = keyof typeof SHOPS;
 export const SHOP_KINDS = Object.keys(SHOPS) as Shop[];

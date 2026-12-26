@@ -8,7 +8,7 @@ export type Role = (typeof ROLES)[number];
 export const PERMISSIONS = ["products", "stock", "cash_out", "costs"] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 /** The rest always needs an owner, who can also be there just to write the PIN. */
-export type Action = Permission | "refund" | "bill_cancel" | "discount" | "customer_remove" | "excel" | "settings" | "users";
+export type Action = Permission | "refund" | "bill_cancel" | "discount" | "customer_remove" | "excel" | "promotions" | "settings" | "users";
 
 export interface User {
   id: string;

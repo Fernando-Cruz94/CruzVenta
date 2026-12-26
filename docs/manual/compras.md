@@ -13,7 +13,7 @@ Está en **Inicio → Compras y gastos**. Si usas PIN, hace falta el permiso par
 2. Elige el proveedor, o créalo con **Nuevo**. Si pagas todo, puedes dejarlo sin proveedor.
 3. Toca **Agregar producto** y búscalo o lee su código. Si no existe, créalo ahí mismo.
 4. Elige si lo compraste por unidad o por caja, y escribe cuántas.
-5. Escribe el costo de cada una **o** el de todo. CruzVenta calcula el otro.
+5. Escribe el costo de cada una **o** el de todo. CruzVenta calcula el otro. Si quieres, escribe también su [fecha de vencimiento](vencimientos.md).
 6. Repite con cada producto de la factura y toca **Cerrar**.
 7. Elige de dónde sale el dinero y toca **Guardar compra**.
 

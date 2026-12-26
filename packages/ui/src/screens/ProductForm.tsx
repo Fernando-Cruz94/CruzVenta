@@ -3,7 +3,7 @@ import {
   checkProduct, formatMoney, formatScaled, getCurrency, parseMoney, taxOf, unitProfit, UNITS,
   type Category, type Issue, type PresentationInput, type Product, type ProductInput, type Tax, type Unit,
 } from "@cruzventa/core";
-import { StoreError, type PhotoChange } from "@cruzventa/db";
+import { StoreError, type ComboPart, type PhotoChange } from "@cruzventa/db";
 import { Icon, SelectField, TextField } from "../components.tsx";
 import { useApp, useBack, useDirty } from "../context.tsx";
 import { focusFirstError, issueKey, useSaving } from "../form.ts";
@@ -11,14 +11,20 @@ import { shrinkPhoto } from "../photo.ts";
 import { PricesDialog } from "./BillDialogs.tsx";
 import { CategoryDialog } from "./Categories.tsx";
 import { useQuantity } from "../quantity.ts";
+import { ComboDialog } from "./ComboDialog.tsx";
 import { PresentationDialog } from "./PresentationDialog.tsx";
+import { SpecialsDialog } from "./PriceListDialogs.tsx";
 import { ProductPhoto } from "./ProductPhoto.tsx";
 import { ScanButton } from "./Scanner.tsx";
 import { StockDialog, useStockText } from "./StockDialogs.tsx";
+import { MakeVariantsDialog } from "./VariantDialogs.tsx";
+
+/** What to do right after saving. */
+export type FormNext = "variants" | "combo";
 
 type ProductIssues = Partial<Record<keyof ProductInput, Issue | "code_taken">>;
 
-export function ProductForm({ product, code: newCode = "", categoryId, categories, taxes, onSaved, onRemoved, onClose, onCategory, onStock }: {
+export function ProductForm({ product, code: newCode = "", categoryId, categories, taxes, next, onSaved, onGroup, onRemoved, onClose, onCategory, onStock }: {
   product: Product | null;
   /** Code to start a new product with. */
   code?: string;
@@ -26,13 +32,16 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
   categoryId: string | null;
   categories: Category[];
   taxes: Tax[];
-  onSaved(product: Product): void;
+  next?: FormNext;
+  onSaved(product: Product, next?: FormNext): void;
+  /** Shows all the variants together. */
+  onGroup(groupId: string): void;
   onRemoved(): void;
   onClose(): void;
   onCategory(): Promise<void>;
   onStock(): void;
 }) {
-  const { store, platform, business, t, notify, ask, confirmLeave, can, uses } = useApp();
+  const { store, platform, business, t, notify, ask, confirmLeave, can, uses, go } = useApp();
   const showsCost = can("costs");
   const { saving, run } = useSaving();
   const quantity = useQuantity();
@@ -59,6 +68,7 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
   const [current, setCurrent] = useState(product);
   const [showStock, setShowStock] = useState(false);
   const [showPrices, setShowPrices] = useState(false);
+  const [showSpecials, setShowSpecials] = useState(false);
   const isTracked = current !== null && current.stock !== null;
   /** Undefined until they are read: saving then leaves them as they are. */
   const [presentations, setPresentations] = useState<PresentationInput[] | undefined>(product?.presentationCount ? undefined : []);
@@ -68,6 +78,12 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
     // Only the first time: after a lock, what was changed here must stay.
     store.presentations(product.id).then((found) => setPresentations((now) => now ?? found), (error: unknown) => { console.error(error); notify("presentations_failed", true); });
   }, [store, product, notify]);
+  const isCombo = Boolean(product?.comboCount);
+  const [parts, setParts] = useState<ComboPart[]>([]);
+  useEffect(() => {
+    if (isCombo) store.combos.items(product!.id).then(setParts, (error: unknown) => { console.error(error); notify("error_load", true); });
+  }, [store, product, isCombo, notify]);
+  const [doing, setDoing] = useState<FormNext | undefined>(next);
   const [photo, setPhoto] = useState<PhotoChange>(undefined);
   const [dirty, setDirty] = useState(newCode !== "");
   const [issues, setIssues] = useState<ProductIssues>({});
@@ -105,6 +121,10 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    save();
+  }
+  /** Something that starts from a product needs it saved first. */
+  function save(then?: FormNext) {
     const amount = (text: string) => quantity.read(text) ?? -1;
     const input: ProductInput = {
       name: draft.name, categoryId: draft.categoryId, taxId: draft.taxId, code: draft.code.trim() || null, cost: cost ?? -1, price: price ?? -1,
@@ -119,8 +139,8 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
       try {
         const saved = await store.saveProduct(input, product?.id, photo);
         setDirty(false);
-        notify("saved");
-        onSaved(saved);
+        if (!then) notify("saved");
+        onSaved(saved, then);
       } catch (error) {
         if (!(error instanceof StoreError && error.reason === "code_taken")) throw error;
         if (error.detail !== null && error.detail !== input.code) {
@@ -136,7 +156,17 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
   async function remove() {
     if (!product) return;
     if (!(await ask({ title: t("product_remove_title", { name: product.name }), body: t("product_remove_body"), yes: t("remove"), danger: true }))) return;
-    await run(async () => { await store.deleteProduct(product.id); setDirty(false); notify("product_removed"); onRemoved(); });
+    await run(async () => {
+      try {
+        await store.deleteProduct(product.id);
+      } catch (error) {
+        if (!(error instanceof StoreError && error.reason === "in_combo")) throw error;
+        return notify("combo_has_it", true);
+      }
+      setDirty(false);
+      notify("product_removed");
+      onRemoved();
+    });
   }
 
   const problem = (key: keyof ProductInput) => {
@@ -156,13 +186,22 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
             <h2>{t(product ? "product_edit" : "product_new")}</h2>
             <button type="button" className="button icon-only" aria-label={t("close")} onClick={() => void close()}><Icon name="close" /></button>
           </div>
-          <TextField label={t("product_name")} maxLength={80} autoFocus={!product} value={draft.name} error={problem("name")} onText={(name) => change({ name })} />
+          <TextField label={t("product_name")} maxLength={80} autoFocus={!product} readOnly={Boolean(product?.groupId)} note={product?.groupId ? t("variants_name_hint") : undefined} value={draft.name} error={problem("name")} onText={(name) => change({ name })} />
+          {product?.groupId && <button type="button" className="button" onClick={() => onGroup(product.groupId!)}>{t("variants_see")}</button>}
           <div className="pair">
-            {showsCost && <TextField label={t("product_cost")} aside={t("optional")} inputMode="decimal" value={draft.cost} error={problem("cost")} onBlur={() => tidy("cost")} onText={(text) => change({ cost: text })} />}
+            {showsCost && !isCombo && <TextField label={t("product_cost")} aside={t("optional")} inputMode="decimal" value={draft.cost} error={problem("cost")} onBlur={() => tidy("cost")} onText={(text) => change({ cost: text })} />}
             <TextField label={t(taxRate && !included ? "product_price_before_tax" : "product_price")} inputMode="decimal" value={draft.price} error={problem("price")} onBlur={() => tidy("price")} onText={(text) => change({ price: text })} />
           </div>
-          {showsCost && <Earnings cost={cost} price={price} taxRate={taxRate} included={included} money={money} />}
-          {showsCost && uses("bills") && product && <button type="button" className="button" onClick={() => setShowPrices(true)}>{t("prices_open")}</button>}
+          {showsCost && <Earnings cost={cost} price={price} taxRate={taxRate} included={included} money={money} unknown={isCombo ? "combo_profit_unknown" : "product_profit_unknown"} />}
+          {isCombo && (
+            <section className="group">
+              <h3>{t("combo_has")}</h3>
+              {parts.map((part) => <div className="detail-row" key={part.productId}><span>{quantity.show(part.quantity, part.unit)} × {part.name}</span>{uses("stock") && <span className="muted">{part.stock !== null && stockText(part.stock, part.unit)}</span>}</div>)}
+              <button type="button" className="button" onClick={() => save("combo")}>{t("combo_change")}</button>
+            </section>
+          )}
+          {uses("promos") && product && <button type="button" className="button" onClick={() => setShowSpecials(true)}>{t("specials_open")}</button>}
+          {showsCost && uses("bills") && product && !isCombo && <button type="button" className="button" onClick={() => setShowPrices(true)}>{t("prices_open")}</button>}
           <div className="field">
             <span className="field-label">{t("photo")}</span>
             <ProductPhoto size="big" product={product} override={photo} color={category?.color} name={draft.name} />
@@ -180,12 +219,13 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
               onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
             <ScanButton onCode={async (code) => { change({ code }); return null; }} />
           </div>
+          {uses("print") && product && <button type="button" className="button" onClick={() => go("print", `labels:${product.id}`)}>{t("labels_print")}</button>}
           {taxes.length > 0 && (
             <SelectField label={t("product_tax")} value={draft.taxId ?? ""} onText={(id) => change({ taxId: id || null })}
               options={[{ value: "", label: t("product_tax_none") }, ...taxes.map((tax) => ({ value: tax.id, label: tax.name }))]} />
           )}
-          <SelectField label={t("unit")} value={draft.unit} onText={(unit) => change({ unit: unit as Unit })} options={UNITS.map((unit) => ({ value: unit, label: t(`unit_${unit}`) }))} />
-          {uses("stock") && <section className="group">
+          {!isCombo && <SelectField label={t("unit")} value={draft.unit} onText={(unit) => change({ unit: unit as Unit })} options={UNITS.map((unit) => ({ value: unit, label: t(`unit_${unit}`) }))} />}
+          {uses("stock") && !isCombo && <section className="group">
             <h3>{t("stock")}</h3>
             {isTracked && draft.tracked && (
               <>
@@ -204,7 +244,7 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
               <TextField label={t("stock_min")} aside={t("optional")} note={t("stock_min_hint")} inputMode="decimal" value={draft.minStock} error={problem("minStock")} onText={(minStock) => change({ minStock })} />
             )}
           </section>}
-          {presentations && (
+          {presentations && !isCombo && (
             <section className="group">
               <h3>{t("presentations")}</h3>
               <p className="field-note">{t("presentations_hint")}</p>
@@ -218,6 +258,13 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
               <button type="button" className="button" onClick={() => setPresentation({ value: null })}>{t("presentation_new")}</button>
             </section>
           )}
+          {uses("variants") && !product?.groupId && !isCombo && (
+            <section className="group">
+              <h3>{t("module_variants")}</h3>
+              <button type="button" className="button" onClick={() => save("variants")}>{t("variants_make")}</button>
+              {!draft.tracked && presentations?.length === 0 && <button type="button" className="button" onClick={() => save("combo")}>{t("combo_make")}</button>}
+            </section>
+          )}
           {product && <button type="button" className="button danger" onClick={() => void remove()}>{t("product_remove")}</button>}
         </div>
         <div className="editor-foot">
@@ -225,6 +272,7 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
         </div>
       </form>
       {showPrices && product && <PricesDialog product={product} onClose={() => setShowPrices(false)} />}
+      {showSpecials && product && <SpecialsDialog product={product} onClose={() => setShowSpecials(false)} />}
       {showStock && current && <StockDialog product={current} onClose={() => setShowStock(false)} onChanged={(fresh) => { setCurrent(fresh); onStock(); }} />}
       {presentation && (
         <PresentationDialog value={presentation.value} unit={draft.unit} cost={showsCost ? cost ?? 0 : 0} taxRate={taxRate} onClose={() => setPresentation(null)}
@@ -235,6 +283,8 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
             setDirty(true);
           }} />
       )}
+      {doing === "variants" && product && <MakeVariantsDialog product={product} onClose={() => setDoing(undefined)} onMade={(groupId) => { onRemoved(); onGroup(groupId); }} />}
+      {doing === "combo" && product && <ComboDialog product={product} onClose={() => setDoing(undefined)} onSaved={onRemoved} />}
       {newCategory && (
         <CategoryDialog category={null} used={categories.map((c) => c.color)} onClose={() => setNewCategory(false)}
           onSaved={(id) => { setNewCategory(false); void onCategory().then(() => change({ categoryId: id })); }} />
@@ -253,11 +303,11 @@ function PhotoButton({ label, camera, onPick }: { label: string; camera?: boolea
   );
 }
 
-function Earnings({ cost, price, taxRate, included, money }: {
-  cost: number | null; price: number | null; taxRate: number; included: boolean; money(amount: number): string;
+function Earnings({ cost, price, taxRate, included, money, unknown }: {
+  cost: number | null; price: number | null; taxRate: number; included: boolean; money(amount: number): string; unknown: "combo_profit_unknown" | "product_profit_unknown";
 }) {
   const { t, business } = useApp();
-  if (!cost || price === null) return <p className="profit">{t("product_profit_unknown")}</p>;
+  if (!cost || price === null) return <p className="profit">{t(unknown)}</p>;
   const { amount, marginPermille } = unitProfit(price, cost, taxRate, included);
   const tax = taxOf(price, taxRate, included);
   const loss = amount < 0;

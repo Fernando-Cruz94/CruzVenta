@@ -42,11 +42,22 @@ export async function checkRefunds(db: SqlDriver) {
   expect(await db.all(`SELECT sale_id FROM refunds WHERE kind = 'cancel' GROUP BY sale_id HAVING COUNT(*) > 1`)).toEqual([]);
   // The products went back to the stock, except the damaged ones.
   expect(await db.all(`SELECT i.id FROM refund_lines i JOIN sale_lines l ON l.id = i.sale_line_id JOIN stock_movements m ON m.refund_line_id = i.id
-    GROUP BY i.id HAVING SUM(m.quantity) * l.quantity <> CASE i.damaged WHEN 1 THEN 0 ELSE i.quantity * l.stock_quantity END`)).toEqual([]);
+    WHERE NOT EXISTS (SELECT 1 FROM sale_line_parts c WHERE c.sale_line_id = l.id) GROUP BY i.id HAVING SUM(m.quantity) * l.quantity <> CASE i.damaged WHEN 1 THEN 0 ELSE i.quantity * l.stock_quantity END`)).toEqual([]);
+  // A combo took out each thing it is made of, and what came back whole gave back exactly that.
+  expect(await db.all(`SELECT c.id FROM sale_line_parts c JOIN stock_movements m ON m.sale_part_id = c.id WHERE m.quantity <> -c.quantity OR m.product_id <> c.product_id OR m.kind <> 'combo'`)).toEqual([]);
+  expect(await db.all(`SELECT c.id FROM sale_line_parts c JOIN sale_lines l ON l.id = c.sale_line_id JOIN stock_movements o ON o.sale_part_id = c.id
+    WHERE l.quantity = (SELECT SUM(i.quantity) FROM refund_lines i WHERE i.sale_line_id = l.id)
+      AND c.quantity <> (SELECT SUM(m.quantity) FROM refund_lines i JOIN stock_movements m ON m.refund_line_id = i.id AND m.kind = 'refund' AND m.product_id = c.product_id WHERE i.sale_line_id = l.id)`)).toEqual([]);
+  // There is never more with a date than what there is.
+  expect(await db.all(`SELECT e.product_id FROM expiry_dates e JOIN products p ON p.id = e.product_id AND p.tracked = 1 GROUP BY e.product_id
+    HAVING SUM(e.remaining) > MAX(0, (SELECT COALESCE(SUM(m.quantity), 0) FROM stock_movements m WHERE m.product_id = e.product_id))`)).toEqual([]);
   // Nothing happens without leaving a line in the log.
   for (const [table, kinds, subject] of [["sales", "'sale'", "id"], ["refunds", "'cancel', 'return'", "sale_id"]]) {
     expect(await db.all(`SELECT id FROM ${table} t WHERE NOT EXISTS (SELECT 1 FROM activity a WHERE a.subject_id = t.${subject} AND a.created_at = t.created_at AND a.kind IN (${kinds}))`)).toEqual([]);
   }
+  // What the promotions took off is written one by one, and it is part of the discount.
+  expect(await db.all(`SELECT id FROM sales s WHERE promoted > discount OR promoted <> (SELECT COALESCE(SUM(amount), 0) FROM sale_promotions p WHERE p.sale_id = s.id)`)).toEqual([]);
+  expect(await db.all(`SELECT l.id FROM sale_lines l JOIN sale_promotions p ON p.sale_line_id = l.id WHERE p.amount > l.discount OR p.sale_id <> l.sale_id`)).toEqual([]);
   expect(await db.all(`SELECT s.id FROM sales s JOIN sale_lines l ON l.sale_id = s.id GROUP BY s.id
     HAVING s.total <> SUM(l.total) OR s.tax <> SUM(l.tax) OR s.discount <> SUM(l.discount)`)).toEqual([]);
 }

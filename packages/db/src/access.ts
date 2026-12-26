@@ -9,9 +9,10 @@ import { insertRow } from "./rows.ts";
 export type ActivityKind =
   | "sale" | "discount" | "sale_discarded" | "cancel" | "return"
   | "product_new" | "product_price" | "product_changed" | "product_removed" | "category_changed"
-  | "stock" | "stock_count" | "shift_open" | "shift_close" | "cash_in" | "cash_out" | "exchange"
+  | "stock" | "stock_count" | "expiry_changed" | "shift_open" | "shift_close" | "cash_in" | "cash_out" | "exchange"
   | "purchase" | "expense" | "bill_paid" | "payment_undone" | "bill_cancelled" | "supplier_new" | "supplier_changed" | "supplier_removed" | "expenses_changed"
   | "customer_new" | "customer_changed" | "customer_removed" | "import" | "export"
+  | "promotion_new" | "promotion_changed" | "promotion_removed" | "list_new" | "list_changed" | "list_removed" | "list_used" | "specials_changed"
   | "settings_changed" | "rate_changed" | "tax_changed"
   | "user_new" | "user_changed" | "user_removed" | "pin_on" | "pin_off" | "pin_blocked" | "code_used" | "code_new";
 /** Only what helps to understand it later. */

@@ -6,9 +6,9 @@ Muestra cómo va el día:
 
 - las ventas y la ganancia de hoy;
 - si hay un turno abierto;
-- los productos por acabarse;
+- los productos por acabarse, y los vencidos o por vencer;
 - cuánto debes y los gastos del mes por anotar;
-- botones para vender, hacer el corte, ver las ventas, anotar [compras y gastos](compras.md) y abrir los reportes, los [clientes](clientes.md) y [Excel](excel.md).
+- botones para vender, hacer el corte, ver las ventas, anotar [compras y gastos](compras.md) y abrir los reportes, los [clientes](clientes.md), las [promociones](promociones.md), los [vencimientos](vencimientos.md), las [etiquetas y el catálogo](etiquetas-y-catalogo.md) y [Excel](excel.md).
 
 La **ganancia de hoy** es la de las ventas. Todavía no resta gastos ni mermas.
 

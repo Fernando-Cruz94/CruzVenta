@@ -69,7 +69,7 @@ describe("customers", () => {
     const id = uuid();
     await store.customers.save({ name: " Ana  López ", phone: "1", notes: "" }, id);
     await store.customers.save({ name: "Ana López", phone: "2", notes: "x" }, id);
-    expect(await store.customers.list({ limit: 9 })).toEqual([{ id, name: "Ana López", phone: "2", notes: "x" }]);
+    expect(await store.customers.list({ limit: 9 })).toEqual([{ id, name: "Ana López", phone: "2", notes: "x", priceListId: null }]);
     await expect(store.customers.save({ name: "", phone: "", notes: "" }, uuid())).rejects.toThrow("invalid");
   });
   it("stay in the sale with its note, also after the power goes out", async () => {

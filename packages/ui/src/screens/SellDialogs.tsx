@@ -102,7 +102,9 @@ export function QuickProductDialog({ name: initial, code = null, categoryId, sav
 export const lineName = (line: OpenLine) => (line.presentationName ? `${line.name} · ${line.presentationName}` : line.name);
 
 /** A product with presentations asks which one is being sold. */
-export function PresentationChoice({ product, onClose, onPick }: { product: Product; onClose(): void; onPick(presentation: Presentation | null): void }) {
+export function PresentationChoice({ product, priceAt = (one, presentation) => presentation?.price ?? one.price, onClose, onPick }: {
+  product: Product; priceAt?(product: Product, presentation: Presentation | null): number; onClose(): void; onPick(presentation: Presentation | null): void;
+}) {
   const { store, business, t, notify } = useApp();
   const { show } = useQuantity();
   const [options, setOptions] = useState<Presentation[] | null>(null);
@@ -114,10 +116,10 @@ export function PresentationChoice({ product, onClose, onPick }: { product: Prod
     <Modal title={product.name} onClose={onClose}>
       <p className="muted">{t("presentation_choose")}</p>
       <div className="choices">
-        <button type="button" className="button" onClick={() => onPick(null)}><span>{t(`unit_${product.unit}` as MessageKey)}</span><b>{money(product.price)}</b></button>
+        <button type="button" className="button" onClick={() => onPick(null)}><span>{t(`unit_${product.unit}` as MessageKey)}</span><b>{money(priceAt(product, null))}</b></button>
         {options.map((option) => (
           <button key={option.id} type="button" className="button" onClick={() => onPick(option)}>
-            <span>{t("presentation_holds", { name: option.name, amount: show(option.units, product.unit) })}</span><b>{money(option.price)}</b>
+            <span>{t("presentation_holds", { name: option.name, amount: show(option.units, product.unit) })}</span><b>{money(priceAt(product, option))}</b>
           </button>
         ))}
       </div>

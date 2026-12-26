@@ -60,10 +60,11 @@ export function PurchaseForm({ suppliers, onSuppliers, onClose, onSaved }: {
 function Form({ start, suppliers, onSuppliers, onClose, onSaved }: {
   start: Draft; suppliers: Supplier[]; onSuppliers(): Promise<void>; onClose(): void; onSaved(changes: CostChange[]): void;
 }) {
-  const { store, t, notify, ask, allow } = useApp();
+  const { store, t, notify, ask, allow, uses } = useApp();
   const { saving, run } = useSaving();
   const money = useMoney();
   const quantity = useQuantity();
+  const { day } = useDates();
   const form = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState(start);
   const [checked, setChecked] = useState(false);
@@ -99,7 +100,7 @@ function Form({ start, suppliers, onSuppliers, onClose, onSaved }: {
       try {
         onSaved(await store.bills.savePurchase(draft.id, {
           supplierId: supplierId || null, note: draft.note, document: draft.document, at, dueDay: readDay(draft.dueDay) && draft.dueDay, currency: draft.currency, payment: payment.payment,
-          lines: draft.lines.map(({ id, productId, presentationId, quantity: amount, total: cost, startStock }) => ({ id, productId, presentationId, quantity: amount, total: cost, startStock })),
+          lines: draft.lines.map(({ id, productId, presentationId, quantity: amount, total: cost, startStock, expires }) => ({ id, productId, presentationId, quantity: amount, total: cost, startStock, expires: uses("expiry") && expires ? expires : null })),
         }));
         notify("saved");
       } catch (error) {
@@ -138,7 +139,7 @@ function Form({ start, suppliers, onSuppliers, onClose, onSaved }: {
             <div>
               {draft.lines.map((line) => (
                 <div className="list-row" key={line.id}>
-                  <span><strong>{line.name}</strong><br /><small className="muted">{line.presentationName ? `${quantity.write(line.quantity)} × ${line.presentationName}` : quantity.show(line.quantity, line.unit)} · {line.total ? money.show(line.total, draft.currency) : t("purchase_gift")}</small></span>
+                  <span><strong>{line.name}</strong><br /><small className="muted">{line.expires && uses("expiry") ? `${t("expiry_will", { date: day(readDay(line.expires)!) })} · ` : ""}{line.presentationName ? `${quantity.write(line.quantity)} × ${line.presentationName}` : quantity.show(line.quantity, line.unit)} · {line.total ? money.show(line.total, draft.currency) : t("purchase_gift")}</small></span>
                   <button type="button" className="button" aria-label={`${t("edit")}: ${line.name}`} onClick={() => void edit(line)}>{t("edit")}</button>
                   <button type="button" className="button icon-only" aria-label={`${t("remove")}: ${line.name}`} onClick={() => change({ lines: draft.lines.filter((one) => one !== line) })}><Icon name="close" /></button>
                 </div>
@@ -159,7 +160,7 @@ function Form({ start, suppliers, onSuppliers, onClose, onSaved }: {
         <button type="button" className="button danger" onClick={() => void discard()}>{t("purchase_discard")}</button>
       </form>
       {dialog?.kind === "pick" && (
-        <ProductPicker title={t("purchase_add")} onClose={() => setDialog(null)} onPick={(product) => setDialog({ kind: "line", product, isNew: false, line: null })}
+        <ProductPicker stocked title={t("purchase_add")} onClose={() => setDialog(null)} onPick={(product) => setDialog({ kind: "line", product, isNew: false, line: null })}
           onUnknown={(code) => void allow("products").then((yes) => { if (yes) setDialog({ kind: "create", code }); })} onCreate={() => void allow("products").then((yes) => { if (yes) setDialog({ kind: "create", code: "" }); })} />
       )}
       {dialog?.kind === "create" && (
@@ -192,7 +193,7 @@ function LineDialog(props: { product: Product; isNew: boolean; line: Line | null
 function LineForm({ product, isNew, line, currency, presentations, last, onClose, onSave }: {
   product: Product; isNew: boolean; line: Line | null; currency: string; presentations: Presentation[]; last: PurchasePrice | null; onClose(): void; onSave(line: Line): void;
 }) {
-  const { business, t } = useApp();
+  const { business, t, uses } = useApp();
   const money = useMoney();
   const quantity = useQuantity();
   const { day } = useDates();
@@ -203,6 +204,8 @@ function LineForm({ product, isNew, line, currency, presentations, last, onClose
   /** Only one of the two is written; the other follows it. */
   const [cost, setCost] = useState<{ by: "each" | "all"; text: string }>(line ? { by: "all", text: money.write(line.total, currency) } : { by: "each", text: "" });
   const [startStock, setStartStock] = useState(line?.startStock ?? isNew);
+  const [expires, setExpires] = useState(line?.expires ?? "");
+  const canExpire = uses("expiry") && (product.stock !== null || startStock);
   const [checked, setChecked] = useState(false);
 
   const presentation = presentations.find((one) => one.id === presentationId) ?? null;
@@ -222,7 +225,7 @@ function LineForm({ product, isNew, line, currency, presentations, last, onClose
     if (stock === null || total === null || (total > 0 && real === null)) return focusFirstError(form.current);
     onSave({
       id: line?.id ?? crypto.randomUUID(), productId: product.id, name: product.name, unit: product.unit, presentationId: presentation?.id ?? null, presentationName: presentation?.name ?? null,
-      units, quantity: count, total, startStock: product.stock === null && startStock,
+      units, quantity: count, total, startStock: product.stock === null && startStock, expires: canExpire && expires ? expires : null,
     });
   }
   const unitName = t(`unit_${product.unit}` as MessageKey);
@@ -249,6 +252,7 @@ function LineForm({ product, isNew, line, currency, presentations, last, onClose
             <span>{t("purchase_start_stock")}<br /><small className="muted">{t("purchase_start_stock_hint")}</small></span>
           </label>
         )}
+        {canExpire && <TextField label={t("expiry_day")} aside={t("optional")} type="date" value={expires} onText={setExpires} />}
         <div className="actions">
           <button type="button" className="button" onClick={onClose}>{t("cancel")}</button>
           <button className="button primary">{t(line ? "save" : "add")}</button>

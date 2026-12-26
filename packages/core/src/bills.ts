@@ -41,6 +41,8 @@ export interface PurchaseLineInput {
   total: Minor;
   /** The product starts to have stock with this purchase. */
   startStock: boolean;
+  /** The day it expires, when it was written down. */
+  expires?: string | null;
 }
 
 /** What a unit cost, in the main currency. Something that was paid for never costs zero, because zero means unknown. */

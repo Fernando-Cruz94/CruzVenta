@@ -11,10 +11,13 @@ import { Restore } from "./screens/Backup.tsx";
 import { Cash } from "./screens/Cash.tsx";
 import { Customers } from "./screens/Customers.tsx";
 import { Excel } from "./screens/Excel.tsx";
+import { Expiry } from "./screens/Expiry.tsx";
 import { Home } from "./screens/Home.tsx";
 import { Inventory } from "./screens/Inventory.tsx";
 import { ApprovalDialog, LockScreen } from "./screens/Pin.tsx";
+import { Print } from "./screens/Print.tsx";
 import { Products } from "./screens/Products.tsx";
+import { Promotions } from "./screens/Promotions.tsx";
 import { Reports } from "./screens/Reports.tsx";
 import { Sales } from "./screens/Sales.tsx";
 import { Sell } from "./screens/Sell.tsx";
@@ -79,14 +82,14 @@ export function App({ platform }: { platform: Platform }) {
 const showAbove = (element: HTMLElement | null) => element?.showPopover();
 
 /** These are opened from the start screen, so the menu fits on small screens. */
-const FROM_HOME = ["reports", "bills", "customers", "excel"] as const;
+const FROM_HOME = ["reports", "bills", "customers", "excel", "promotions", "expiry", "print"] as const;
 type FromHome = (typeof FROM_HOME)[number];
 const isFromHome = (screen: Screen): screen is FromHome => (FROM_HOME as readonly string[]).includes(screen);
 const SCREENS: Array<{ id: Exclude<Screen, FromHome>; label: MessageKey }> = [
   { id: "sell", label: "nav_sell" }, { id: "home", label: "nav_home" }, { id: "products", label: "nav_products" }, { id: "stock", label: "nav_stock" }, { id: "cash", label: "nav_cash" },
   { id: "sales", label: "nav_sales" }, { id: "settings", label: "nav_settings" },
 ];
-const VIEWS: Record<Screen, () => ReactNode> = { home: Home, reports: Reports, bills: Bills, customers: Customers, excel: Excel, sell: Sell, products: Products, stock: Inventory, cash: Cash, sales: Sales, settings: Settings };
+const VIEWS: Record<Screen, () => ReactNode> = { home: Home, reports: Reports, bills: Bills, customers: Customers, excel: Excel, promotions: Promotions, expiry: Expiry, print: Print, sell: Sell, products: Products, stock: Inventory, cash: Cash, sales: Sales, settings: Settings };
 
 function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
   const { store } = loaded;
@@ -259,7 +262,7 @@ function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
 
   // Kept stable, so a message on screen does not redraw long lists.
   const app = useMemo<AppState | null>(() => business && {
-    store, platform, business, setBusiness, logo, setLogo, uses: (module) => !business.modulesOff.includes(module), shift, setShift, shiftForgotten, backUp,
+    store, platform, business, setBusiness, logo, setLogo, uses: (module) => !business.modulesOff.includes(module) && (module !== "expiry" || !business.modulesOff.includes("stock")), shift, setShift, shiftForgotten, backUp,
     pinOn, user, refreshAccess, lock, can: (action) => store.access.can(action), allow, go: (next, part) => void go(next, part), view, t, notify, ask, setDirty, confirmLeave, language, theme,
     setLanguage: (value) => { setLanguage(value); remember("language", value); },
     setTheme: (value) => { setTheme(value); remember("theme", value); },

@@ -11,6 +11,7 @@ import { focusFirstError, issueKey, useSaving } from "../form.ts";
 import type { MessageKey } from "../i18n/index.ts";
 import { useProductList } from "../productList.ts";
 import { useQuantity } from "../quantity.ts";
+import { ExpiryDialog } from "./Expiry.tsx";
 import { ProductPhoto } from "./ProductPhoto.tsx";
 import { ScanButton } from "./Scanner.tsx";
 import { useSaveId } from "./ShiftDialogs.tsx";
@@ -78,7 +79,7 @@ export function StockMoveDialog({ product, action, onClose, onSaved }: {
 function MoveForm({ product, action, presentations, title, onClose, onSaved }: {
   product: Product; action: StockAction; presentations: Presentation[]; title: string; onClose(): void; onSaved(): void;
 }) {
-  const { store, t, notify } = useApp();
+  const { store, t, notify, uses } = useApp();
   const { saving, run } = useSaving();
   const quantity = useQuantity();
   const id = useSaveId();
@@ -86,9 +87,11 @@ function MoveForm({ product, action, presentations, title, onClose, onSaved }: {
   const amount = useAmount(product.unit, presentations);
   const [reason, setReason] = useState<WasteReason>("damaged");
   const [note, setNote] = useState("");
+  const [expires, setExpires] = useState("");
+  const canExpire = uses("expiry") && (action === "received" || (action === "set" && product.stock === null));
   const [checked, setChecked] = useState(false);
   const move = action === "set" ? null
-    : { productId: product.id, kind: action, reason: action === "waste" ? reason : null, note, quantity: amount.total ?? 0 };
+    : { productId: product.id, kind: action, reason: action === "waste" ? reason : null, note, quantity: amount.total ?? 0, expires: canExpire && expires ? expires : null };
   const issues = move ? checkStockMove(move) : {};
   const now = product.stock ?? 0;
   const next = amount.total === null ? null : action === "set" ? amount.total : now + (action === "received" ? 1 : -1) * amount.total;
@@ -99,7 +102,7 @@ function MoveForm({ product, action, presentations, title, onClose, onSaved }: {
     if (amount.total === null || Object.keys(issues).length) return focusFirstError(form.current);
     void run(async () => {
       if (move) await store.stock.move(id, move);
-      else await store.stock.set(id, product.id, amount.total!, note);
+      else await store.stock.set(id, product.id, amount.total!, note, canExpire && expires ? expires : null);
       notify("saved");
       onSaved();
     });
@@ -109,6 +112,7 @@ function MoveForm({ product, action, presentations, title, onClose, onSaved }: {
       <form className="stack" onSubmit={submit} noValidate ref={form}>
         <p><strong>{product.name}</strong><br /><span className="muted">{t(product.stock === null ? "stock_not_tracked" : HINTS[action])}</span></p>
         {amount.fields(action === "set" ? "stock_now" : "quantity", checked, (total) => action === "set" || total > 0)}
+        {canExpire && <TextField label={t("expiry_day")} aside={t("optional")} type="date" value={expires} onText={setExpires} />}
         {action === "waste" && (
           <SelectField label={t("reason")} value={reason} onText={(value) => setReason(value as WasteReason)}
             options={WASTE_REASONS.map((value) => ({ value, label: t(`waste_${value}`) }))} />
@@ -131,7 +135,7 @@ function MoveForm({ product, action, presentations, title, onClose, onSaved }: {
 
 export function useMoveName() {
   const { t } = useApp();
-  return ({ kind, reason, saleNumber, supplier }: StockMovement) => (kind === "sale" || kind === "refund" ? t(`move_${kind}`, { number: saleNumber ?? "" })
+  return ({ kind, reason, saleNumber, supplier }: StockMovement) => (kind === "sale" || kind === "refund" || kind === "combo" ? t(`move_${kind}`, { number: saleNumber ?? "" })
     : kind === "purchase" && supplier ? `${t("move_purchase")} · ${supplier}` : kind === "waste" && reason ? `${t("move_waste")} · ${t(`waste_${reason}`)}` : t(`move_${kind}` as MessageKey));
 }
 
@@ -139,7 +143,7 @@ const PAGE = 20;
 
 /** The stock of one product, what can be done with it and everything that moved it. */
 export function StockDialog({ product: initial, onClose, onChanged }: { product: Product; onClose(): void; onChanged(product: Product): void }) {
-  const { store, t, notify, allow } = useApp();
+  const { store, t, notify, allow, uses } = useApp();
   const { dateTime } = useDates();
   const quantity = useQuantity();
   const stockText = useStockText();
@@ -148,6 +152,7 @@ export function StockDialog({ product: initial, onClose, onChanged }: { product:
   const [moves, setMoves] = useState<StockMovement[] | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const [action, setAction] = useState<StockAction | null>(null);
+  const [showDates, setShowDates] = useState(false);
 
   const load = useCallback(() => store.stock.history(initial.id, limit + 1).then(setMoves, (error: unknown) => { console.error(error); notify("error_load", true); }), [store, initial.id, limit, notify]);
   useEffect(() => void load(), [load]);
@@ -178,6 +183,7 @@ export function StockDialog({ product: initial, onClose, onChanged }: { product:
           {(product.stock === null ? ["set"] as const : ["received", "house", "waste", "set"] as const).map((one) => (
             <button key={one} type="button" className={one === "received" ? "button primary" : "button"} onClick={() => void allow("stock").then((yes) => { if (yes) setAction(one); })}>{t(product.stock === null ? "stock_track" : TITLES[one])}</button>
           ))}
+          {uses("expiry") && product.stock !== null && <button type="button" className="button" onClick={() => setShowDates(true)}>{t("expiry_dates")}</button>}
         </div>
         {moves && (
           <div>
@@ -195,20 +201,25 @@ export function StockDialog({ product: initial, onClose, onChanged }: { product:
         )}
         <div className="actions"><button type="button" className="button" onClick={onClose}>{t("close")}</button></div>
       </Modal>
+      {showDates && <ExpiryDialog product={product} onClose={() => setShowDates(false)} onChanged={() => void saved()} />}
       {action && <StockMoveDialog product={product} action={action} onClose={() => setAction(null)} onSaved={() => void saved()} />}
     </>
   );
 }
 
 /** Finds the product a movement is for, by name, by code or with the camera. */
-export function ProductPicker({ title, onPick, onClose, onUnknown, onCreate }: {
-  title: string; onPick(product: Product): void; onClose(): void; onUnknown(code: string): void; onCreate?(): void;
+export function ProductPicker({ title, stocked, onPick, onClose, onUnknown, onCreate }: {
+  title: string;
+  /** Leaves out combos, which are not bought, counted or put inside others. */
+  stocked?: boolean;
+  onPick(product: Product): void; onClose(): void; onUnknown(code: string): void; onCreate?(): void;
 }) {
   const { store, t } = useApp();
-  const { text, list, failed, load, scroller, end, search } = useProductList();
+  const { text, list, failed, load, scroller, end, search } = useProductList({ stocked });
   const stockText = useStockText();
   async function scanned(code: string) {
     const found = await store.findByCode(code);
+    if (stocked && found?.product.comboCount) return t("combo_not_here");
     if (found) onPick(found.product);
     else onUnknown(code);
     return null;

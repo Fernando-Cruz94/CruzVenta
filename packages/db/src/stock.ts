@@ -1,10 +1,10 @@
 import {
-  checkStockMove, cleanText, isStockAmount, type Minor, type StockKind, type StockMoveInput, type Unit, type WasteReason,
+  checkStockMove, cleanText, isDay, isStockAmount, type Minor, type StockKind, type StockMoveInput, type Unit, type WasteReason,
 } from "@cruzventa/core";
 import type { Access } from "./access.ts";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
-import { forgetCounted, insertRow, moveStock, saveOnce, startTracking, stockOf } from "./rows.ts";
+import { expiryRow, forgetCounted, insertRow, moveStock, saveOnce, settleExpiry, startTracking, stockOf } from "./rows.ts";
 
 export interface StockMovement {
   id: string;
@@ -57,13 +57,13 @@ const MOVEMENTS = `SELECT m.id, m.product_id AS productId, p.name, p.unit, m.kin
   (SELECT u.name FROM activity a JOIN users u ON u.id = a.user_id WHERE a.subject_id = COALESCE(l.sale_id, q.bill_id, m.id)
     AND (COALESCE(l.id, q.id) IS NULL OR (a.created_at = m.created_at AND a.kind <> 'discount')) LIMIT 1) AS by
   FROM stock_movements m JOIN products p ON p.id = m.product_id
-  LEFT JOIN refund_lines r ON r.id = m.refund_line_id LEFT JOIN sale_lines l ON l.id = COALESCE(m.sale_line_id, r.sale_line_id) LEFT JOIN sales s ON s.id = l.sale_id
+  LEFT JOIN refund_lines r ON r.id = m.refund_line_id LEFT JOIN sale_line_parts c ON c.id = m.sale_part_id LEFT JOIN sale_lines l ON l.id = COALESCE(m.sale_line_id, r.sale_line_id, c.sale_line_id) LEFT JOIN sales s ON s.id = l.sale_id
   LEFT JOIN purchase_lines q ON q.id = m.purchase_line_id LEFT JOIN bills b ON b.id = q.bill_id LEFT JOIN suppliers w ON w.id = b.supplier_id`;
 
 /** Products of a count: the category it is for and, if asked, the ones without stock yet. What was counted never drops out. */
 const IN_COUNT = `FROM stock_counts c JOIN products p ON p.deleted_at IS NULL
   LEFT JOIN stock_count_items i ON i.count_id = c.id AND i.product_id = p.id
-  WHERE c.id = ? AND (i.product_id IS NOT NULL OR ((c.category_id IS NULL OR p.category_id = c.category_id) AND (p.tracked = 1 OR c.include_new = 1)))`;
+  WHERE c.id = ? AND (i.product_id IS NOT NULL OR ((c.category_id IS NULL OR p.category_id = c.category_id) AND (p.tracked = 1 OR (c.include_new = 1 AND NOT EXISTS (SELECT 1 FROM combo_items x WHERE x.combo_id = p.id)))))`;
 
 export class Stock {
   private readonly driver: SqlDriver;
@@ -88,13 +88,13 @@ export class Stock {
 
   async move(id: string, input: StockMoveInput): Promise<void> {
     const by = this.access.need("stock");
-    if (Object.keys(checkStockMove(input)).length) throw new StoreError("invalid");
+    if (Object.keys(checkStockMove(input)).length || (input.expires && (input.kind !== "received" || !isDay(input.expires)))) throw new StoreError("invalid");
     await this.once(id, async () => {
       if (!(await this.levels([input.productId])).size) throw new StoreError("not_found");
       return [moveStock({
         productId: input.productId, kind: input.kind, reason: input.reason, note: cleanText(input.note),
         quantity: { sql: input.kind === "received" ? "?" : "-?", params: [input.quantity] },
-      }, id, this.now(), this.deviceId), await this.log(id, input.productId, input.kind, input.quantity, by)];
+      }, id, this.now(), this.deviceId), ...this.dated(input.productId, input.expires, input.quantity), await this.log(id, input.productId, input.kind, input.quantity, by)];
     });
   }
 
@@ -102,9 +102,9 @@ export class Stock {
    * Leaves the stock at `amount`, writing down the difference. A product that had no stock starts to have it.
    * With no difference there is nothing to write.
    */
-  async set(id: string, productId: string, amount: number, note = ""): Promise<void> {
+  async set(id: string, productId: string, amount: number, note = "", expires: string | null = null): Promise<void> {
     const by = this.access.need("stock");
-    if (!isStockAmount(amount) || cleanText(note).length > 200) throw new StoreError("invalid");
+    if (!isStockAmount(amount) || (expires && !isDay(expires)) || cleanText(note).length > 200) throw new StoreError("invalid");
     await this.once(id, async () => {
       const kind = (await this.levels([productId])).size ? "adjust" : "initial";
       const now = this.now();
@@ -112,9 +112,14 @@ export class Stock {
         moveStock({ productId, kind, note: cleanText(note), quantity: { sql: `? - ${stockOf("p.id")}`, params: [amount] } }, id, now, this.deviceId),
         forgetCounted(productId, false),
         startTracking(productId, now, this.deviceId),
+        ...(kind === "initial" ? this.dated(productId, expires, amount) : []),
         await this.log(id, productId, kind, amount, by),
       ];
     });
+  }
+
+  private dated(productId: string, day: string | null | undefined, quantity: number): Statement[] {
+    return day && quantity > 0 ? [expiryRow({ productId, day, quantity }, this.now(), this.deviceId), settleExpiry(productId)] : [];
   }
 
   /** Newest first. */
@@ -124,7 +129,7 @@ export class Stock {
 
   /** What people wrote down, without the sales. Newest first. */
   recent(limit: number): Promise<StockMovement[]> {
-    return this.driver.all<StockMovement>(`${MOVEMENTS} WHERE m.kind <> 'sale' ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`, [limit]);
+    return this.driver.all<StockMovement>(`${MOVEMENTS} WHERE m.kind <> 'sale' AND m.kind <> 'combo' ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`, [limit]);
   }
 
   // Counting the shelves

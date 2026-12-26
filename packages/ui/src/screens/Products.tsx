@@ -6,18 +6,20 @@ import type { Translate } from "../i18n/index.ts";
 import { useProductList } from "../productList.ts";
 import { CategoriesDialog } from "./Categories.tsx";
 import { CategoryBar } from "./CategoryBar.tsx";
-import { ProductForm } from "./ProductForm.tsx";
+import { ProductForm, type FormNext } from "./ProductForm.tsx";
 import { ProductPhoto } from "./ProductPhoto.tsx";
 import { ScanButton } from "./Scanner.tsx";
 import { useStockText } from "./StockDialogs.tsx";
+import { GroupDialog } from "./VariantDialogs.tsx";
 
 export function Products() {
   const { store, business, t, notify, confirmLeave, can, allow, go, uses } = useApp();
   const showsCost = can("costs");
-  const { text, categoryId, list, failed, load, scroller, end, search, pickCategory } = useProductList();
+  const { text, categoryId, list, failed, load, scroller, end, search, pickCategory } = useProductList({ grouped: true });
   const [categories, setCategories] = useState<Category[]>([]);
   const [taxes, setTaxes] = useState<Tax[]>([]);
-  const [open, setOpen] = useState<{ product: Product | null; code?: string; key: string } | null>(null);
+  const [open, setOpen] = useState<{ product: Product | null; code?: string; next?: FormNext; key: string } | null>(null);
+  const [group, setGroup] = useState<string | null>(null);
   const [managing, setManaging] = useState(false);
 
   const loadCategories = useCallback(
@@ -30,6 +32,7 @@ export function Products() {
   const openId = useRef<string | undefined>(undefined);
   openId.current = open?.product?.id;
   const show = useCallback(async (product: Product | null, code?: string) => {
+    if (product?.group) return setGroup(product.group.id);
     if (product && openId.current === product.id) return;
     if ((await confirmLeave()) && (await allow("products"))) setOpen({ product, code, key: crypto.randomUUID() });
   }, [confirmLeave, allow]);
@@ -73,7 +76,7 @@ export function Products() {
           )}
           {!failed && list?.items.map((product) => (
             <ProductRow key={product.id} product={product} category={categoryById.get(product.categoryId ?? "")}
-              taxRate={taxRates.get(product.taxId ?? "") ?? 0} selected={open?.product?.id === product.id} showsCost={showsCost} onOpen={show} business={business} t={t} />
+              taxRate={taxRates.get(product.taxId ?? "") ?? 0} selected={open?.product?.id === product.id || (product.group !== undefined && open?.product?.groupId === product.groupId)} showsCost={showsCost} onOpen={show} business={business} t={t} />
           ))}
           {!failed && list && !list.items.length && (
             list.any
@@ -86,10 +89,12 @@ export function Products() {
       <aside className={open ? "editor" : "editor idle"}>
         {open
           ? <ProductForm key={open.key} product={open.product} code={open.code} categoryId={categoryId} categories={categories} taxes={taxes}
-              onSaved={() => { setOpen(null); void load(); }} onRemoved={() => { setOpen(null); void load(); }}
+              next={open.next} onGroup={setGroup}
+              onSaved={(product, next) => { setOpen(next ? { product, next, key: crypto.randomUUID() } : null); void load(); }} onRemoved={() => { setOpen(null); void load(); }}
               onClose={() => setOpen(null)} onCategory={loadCategories} onStock={() => void load()} />
           : <div className="empty muted"><Icon name="products" /><p>{t("product_pick")}</p></div>}
       </aside>
+      {group && <GroupDialog groupId={group} onClose={() => setGroup(null)} onOpen={(product) => { setGroup(null); void show(product); }} onChanged={() => void load()} />}
       {managing && <CategoriesDialog categories={categories} onClose={() => setManaging(false)} onChange={afterCategories} />}
     </div>
   );
@@ -103,13 +108,16 @@ const ProductRow = memo(function ProductRow({ product, category, taxRate, select
   const money = (amount: number) => formatMoney(amount, business.baseCurrency, business.numberFormat, business.secondCurrency);
   const stockText = useStockText();
   const { uses } = useApp();
-  const profit = showsCost && product.cost ? unitProfit(product.price, product.cost, taxRate, business.pricesIncludeTax).amount : null;
+  const { group } = product;
+  const name = group?.name ?? product.name;
+  const stock = group ? group.stock : product.stock;
+  const profit = showsCost && product.cost && !group ? unitProfit(product.price, product.cost, taxRate, business.pricesIncludeTax).amount : null;
   return (
     <button type="button" className="product-row" aria-current={selected || undefined} onClick={() => void onOpen(product)}>
-      <ProductPhoto size="small" product={product} color={category?.color} name={product.name} />
-      <span><strong>{product.name}</strong><small>{[category?.name ?? t("category_none"), product.code, uses("stock") && product.stock !== null && stockText(product.stock, product.unit)].filter(Boolean).join(" · ")}</small></span>
+      <ProductPhoto size="small" product={product} color={category?.color} name={name} />
+      <span><strong>{name}</strong><small>{[category?.name ?? t("category_none"), group ? t("variants_count", { count: group.count }) : product.code, product.comboCount > 0 && t("combo"), uses("stock") && stock !== null && stockText(stock, product.unit)].filter(Boolean).join(" · ")}</small></span>
       <span className="numbers">
-        <b>{money(product.price)}</b>
+        <b>{group && group.minPrice < group.maxPrice ? t("price_from", { price: money(group.minPrice) }) : money(group?.minPrice ?? product.price)}</b>
         {profit !== null && (
           <small className={profit < 0 ? "loss" : undefined}>{t(profit < 0 ? "product_loss_short" : "product_profit_short", { amount: money(Math.abs(profit)) })}</small>
         )}

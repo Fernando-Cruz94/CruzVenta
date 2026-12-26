@@ -48,23 +48,27 @@ export function SaleDialog({ sale, onSale, onClose, onChanged }: { sale: SaleDet
     <Modal title={t("sale_number", { number: sale.number })} onClose={onClose}>
       <p className="muted">{[sale.by, dateTime(sale.createdAt)].filter(Boolean).join(" · ")}</p>
       {sale.cancelled && <p className="notice">{t("sale_is_cancelled")}</p>}
-      {(sale.customer || sale.note) && (
+      {(sale.customer || sale.note || sale.priceList) && (
         <div>
           {sale.customer && <div className="detail-row"><span>{t("customer")}</span><strong>{sale.customer.name}</strong></div>}
+          {sale.priceList && <div className="detail-row"><span>{t("list_one")}</span><strong>{sale.priceList}</strong></div>}
           {sale.note && <p className="muted note-text">{t("sale_note")}: {sale.note}</p>}
         </div>
       )}
       <div>
         {sale.lines.map((line) => (
           <div className="detail-row" key={line.id}>
-            <span>{soldName(line)}<br /><small className="muted">{quantity(line.quantity)} × {money(line.price, sale.baseCurrency, sale)}</small>
+            <span>{soldName(line)}<br /><small className="muted">{quantity(line.quantity)} × {line.regularPrice !== null && <><s>{money(line.regularPrice, sale.baseCurrency, sale)}</s> </>}{money(line.price, sale.baseCurrency, sale)}</small>
+              {sale.promotions.filter((one) => one.lineId === line.id).map((one) => <small className="promo" key={one.name}><br />{one.name} −{money(one.amount, sale.baseCurrency, sale)}</small>)}
+              {line.parts.length > 0 && <><br /><small className="muted">{line.parts.map((part) => `${quantity(part.quantity)} × ${part.name}`).join(" + ")}</small></>}
               {line.returned > 0 && !sale.cancelled && <><br /><small className="loss">{t("line_returned", { amount: quantity(line.returned) })}</small></>}</span>
             <span>{money(line.total + line.discount, sale.baseCurrency, sale)}</span>
           </div>
         ))}
       </div>
       <div>
-        {sale.discount > 0 && <div className="detail-row"><span>{t("discount")}</span><span>−{money(sale.discount, sale.baseCurrency, sale)}</span></div>}
+        {sale.promotions.filter((one) => one.lineId === null).map((one) => <div className="detail-row" key={one.name}><span>{one.name}</span><span>−{money(one.amount, sale.baseCurrency, sale)}</span></div>)}
+        {sale.discount > sale.promoted && <div className="detail-row"><span>{t("discount")}</span><span>−{money(sale.discount - sale.promoted, sale.baseCurrency, sale)}</span></div>}
         <div className="detail-row strong"><span>{t("total")}</span><span>{money(sale.total, sale.baseCurrency, sale)}</span></div>
         {sale.tax > 0 && <div className="detail-row"><span>{t("sale_tax")}</span><span>{money(sale.tax, sale.baseCurrency, sale)}</span></div>}
         {sale.payments.map((payment) => (

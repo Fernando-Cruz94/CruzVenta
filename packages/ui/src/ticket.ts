@@ -30,9 +30,11 @@ export function ticketRows(sale: SaleDetail, business: Business, t: Translate, d
     ...sale.lines.flatMap((line): TicketRow[] => [
       { kind: "text", text: line.presentationName ? `${line.name} · ${line.presentationName}` : line.name },
       pair(`${formatScaled(line.quantity, 3, format, { minDecimals: 0 })} × ${money(line.price)}`, money(line.total + line.discount)),
+      ...sale.promotions.filter((one) => one.lineId === line.id).map((one) => pair(one.name, money(-one.amount))),
     ]),
     rule,
-    ...(sale.discount > 0 ? [pair(t("discount"), money(-sale.discount))] : []),
+    ...sale.promotions.filter((one) => one.lineId === null).map((one) => pair(one.name, money(-one.amount))),
+    ...(sale.discount > sale.promoted ? [pair(t("discount"), money(sale.promoted - sale.discount))] : []),
     pair(t("total"), money(sale.total), true),
     ...(sale.tax > 0 ? [pair(t("sale_tax"), money(sale.tax))] : []),
     ...(sale.rounding !== 0 ? [pair(t("rounding"), money(sale.rounding))] : []),

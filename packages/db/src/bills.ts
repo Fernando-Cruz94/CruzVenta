@@ -6,7 +6,7 @@ import {
 import type { Access } from "./access.ts";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
-import { escapeLike, forgetCounted, insertRow, moveStock, OPEN_SHIFT, saveOnce, startTracking, stockOf } from "./rows.ts";
+import { escapeLike, expiryRow, forgetCounted, insertRow, moveStock, OPEN_SHIFT, saveOnce, settleExpiry, startTracking, stockOf } from "./rows.ts";
 
 /** Where a purchase that is not finished yet waits, so closing the program does not lose it. */
 export const PURCHASE_DRAFT = "purchase_draft";
@@ -223,8 +223,8 @@ export class Bills {
     const by = this.authorize(input.payment);
     await this.once("bills", id, async () => {
       const business = await this.needBusiness();
-      const products = await this.driver.all<{ id: string; name: string; tracked: number }>(
-        `SELECT id, name, tracked FROM products WHERE deleted_at IS NULL AND id IN (${input.lines.map(() => "?").join(", ")})`, input.lines.map((line) => line.productId));
+      const products = await this.driver.all<{ id: string; name: string; tracked: number; combo: number }>(
+        `SELECT id, name, tracked, EXISTS (SELECT 1 FROM combo_items c WHERE c.combo_id = products.id) AS combo FROM products WHERE deleted_at IS NULL AND id IN (${input.lines.map(() => "?").join(", ")})`, input.lines.map((line) => line.productId));
       const presentations = await this.driver.all<{ id: string; productId: string; name: string; units: number }>(
         `SELECT id, product_id AS productId, name, units FROM product_presentations WHERE deleted_at IS NULL AND product_id IN (${products.map(() => "?").join(", ")})`, products.map((one) => one.id));
       if (!input.lines.length) throw new StoreError("invalid");
@@ -233,7 +233,7 @@ export class Bills {
         const presentation = line.presentationId === null ? null : presentations.find((one) => one.id === line.presentationId && one.productId === line.productId);
         if (!product || presentation === undefined) throw new StoreError("not_found");
         const stock = lineStock(line.quantity, presentation?.units ?? QUANTITY_SCALE);
-        if (stock === null || !isBillTotal(line.total)) throw new StoreError("invalid");
+        if (stock === null || !isBillTotal(line.total) || product.combo || (line.expires && !isDay(line.expires))) throw new StoreError("invalid");
         return { ...line, product, presentation, stock };
       });
       const total = lines.reduce((sum, line) => sum + line.total, 0);
@@ -268,6 +268,7 @@ export class Bills {
           startTracking(productId, now, this.deviceId),
         ]),
         ...lines.map((line) => moveStock({ productId: line.productId, kind: "purchase", purchaseLineId: line.id, quantity: { sql: "?", params: [line.stock] } }, crypto.randomUUID(), now, this.deviceId)),
+        ...lines.flatMap((line) => (line.expires ? [expiryRow({ productId: line.productId, day: line.expires, quantity: line.stock, purchaseLineId: line.id }, now, this.deviceId), settleExpiry(line.productId)] : [])),
         ...(await this.pay(id, crypto.randomUUID(), input.payment, { currency: input.currency, owed: total, rate: rateOf(input.currency, business) }, business, await this.about(input), "supplier", now)),
         { sql: `DELETE FROM local_meta WHERE key = ?`, params: [`pref_${PURCHASE_DRAFT}`] },
         this.access.log("purchase", id, { name: await this.about(input), amount: total, currency: input.currency }, by, now),
@@ -348,6 +349,8 @@ export class Bills {
       return [
         ...(await this.undo(payments.filter((one) => !one.undoneAt), toDrawer, name, now)),
         insertRow("bill_cancellations", { bill_id: billId, note: cleanText(note) }, now, this.deviceId),
+        // Its dates go with it.
+        { sql: `UPDATE expiry_dates SET remaining = 0, updated_at = ?, device_id = ? WHERE remaining > 0 AND purchase_line_id IN (SELECT id FROM purchase_lines WHERE bill_id = ?)`, params: [now, this.deviceId, billId] },
         ...moved.map(({ lineId, productId, quantity }) => moveStock({ productId, kind: "unpurchase", purchaseLineId: lineId, quantity: { sql: "-?", params: [quantity] } }, crypto.randomUUID(), now, this.deviceId)),
         ...costs.flatMap((one) => (one ? [{
           sql: `UPDATE products SET cost = ?, updated_at = ?, device_id = ? WHERE id = ? AND cost = ?`, params: [one.back, now, this.deviceId, one.productId, one.set],

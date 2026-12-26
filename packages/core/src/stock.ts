@@ -22,7 +22,9 @@ export interface PresentationInput {
 }
 export type Presentation = PresentationInput;
 
-export type StockKind = "initial" | "received" | "sale" | "waste" | "house" | "adjust" | "count" | "refund" | "purchase" | "unpurchase";
+export type StockKind = "initial" | "received" | "sale" | "waste" | "house" | "adjust" | "count" | "refund" | "purchase" | "unpurchase"
+  /** Sold as part of a combo. */
+  | "combo";
 /** Movements a person writes down one by one. */
 export type StockMoveKind = "received" | "waste" | "house";
 export const WASTE_REASONS = ["damaged", "expired", "lost", "other"] as const;
@@ -60,6 +62,8 @@ export interface StockMoveInput {
   note: string;
   /** Always positive: the kind says whether it comes in or goes out. */
   quantity: number;
+  /** The day what came in expires. */
+  expires?: string | null;
 }
 
 export function checkStockMove({ kind, reason, note, quantity }: StockMoveInput): { quantity?: Issue; note?: Issue } {

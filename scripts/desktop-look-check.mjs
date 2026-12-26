@@ -12,7 +12,9 @@ const inDialog = (name) => dialog().getByRole("button", { name, exact: true });
 const none = async (locator, why) => assert.equal(await locator.count(), 0, why);
 const pin = async (digits) => { await page.locator(".pin").last().waitFor(); await page.keyboard.type(digits); await page.keyboard.press("Enter"); };
 const option = (name) => page.getByRole("checkbox", { name: new RegExp(`^${name}`) });
-const saved = async (work) => { await work(); await text("Guardado"); await page.locator(".toast").waitFor({ state: "detached" }); };
+const saved = async (work) => { await work(); await page.locator(".toast", { hasText: "Guardado" }).waitFor(); await page.locator(".toast").waitFor({ state: "detached" }); };
+/** The box changes once it is saved, so its state is checked after that. */
+const turn = async (name, on) => { await saved(() => option(name).click()); assert.equal(await option(name).isChecked(), on, name); };
 const primary = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--primary").trim());
 /** A wide drawing with nothing behind it, like many logos. */
 const drawing = async () => Buffer.from((await page.evaluate(() => {
@@ -74,7 +76,7 @@ await check("Look check", async () => {
 
   // Without what this shop does not use
   await button("Ajustes").click();
-  for (const name of ["Inventario", "Compras y gastos", "Tarjeta y transferencia", "Excel"]) await saved(() => option(name).uncheck());
+  for (const name of ["Inventario", "Compras y gastos", "Tarjeta y transferencia", "Excel"]) await turn(name, false);
   await option("Inventario").scrollIntoViewIfNeeded();
   await shot("154-modules");
   await none(button("Inventario"), "Stock is off");
@@ -110,7 +112,7 @@ await check("Look check", async () => {
 
   // Turned on again, everything is there and right
   await button("Ajustes").click();
-  for (const name of ["Inventario", "Compras y gastos", "Clientes", "Tarjeta y transferencia", "Excel"]) await saved(() => option(name).check());
+  for (const name of ["Inventario", "Compras y gastos", "Clientes", "Tarjeta y transferencia", "Excel"]) await turn(name, true);
   await button("Productos").click();
   await page.locator(".product-row", { hasText: "Hay 4" }).waitFor();
   await button("Vender").click();

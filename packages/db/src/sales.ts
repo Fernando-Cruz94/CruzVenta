@@ -1,12 +1,14 @@
 import {
-  checkFreeItem, cleanNote, cleanText, discountAmount, discountedLines, isDiscountValid, isSaleValid, rateOf, saleAmounts, settle, stockQuantity,
-  type Business, type Discount, type DiscountInput, type Method, type Minor, type OtherMethod, type SalePayment, type Unit,
+  chargedLines, checkFreeItem, cleanNote, cleanText, discountAmount, isDiscountValid, isPricedSaleValid, MAX_STOCK, priceSale, rateOf, settle, stockQuantity,
+  type Business, type Discount, type DiscountInput, type Method, type Minor, type OtherMethod, type PricedSale, type SalePayment, type Unit,
 } from "@cruzventa/core";
 import { doneBy, type Access } from "./access.ts";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
+import type { Combos } from "./combos.ts";
+import type { Prices } from "./prices.ts";
 import type { Refund, RefundItem } from "./refunds.ts";
-import { insertRow, moveStock, OPEN_SHIFT } from "./rows.ts";
+import { costOf, insertRow, moveStock, OPEN_SHIFT } from "./rows.ts";
 
 /** What the sale needs to remember about a line. Catalog lines read the rest from the product. */
 export interface OpenLineInput {
@@ -23,6 +25,7 @@ export interface OpenLineInput {
 export interface OpenLine extends OpenLineInput {
   presentationId: string | null;
   presentationName: string | null;
+  categoryId: string | null;
   /** How much of the product each one holds. */
   units: number;
   unit: Unit;
@@ -39,6 +42,8 @@ export interface OpenSale {
   discount: Discount | null;
   customer: SaleCustomer | null;
   note: string;
+  /** The list of prices it uses, or null for the usual ones. */
+  priceListId: string | null;
 }
 export interface SaleCustomer {
   id: string;
@@ -55,8 +60,12 @@ export interface Sale {
   total: Minor;
   tax: Minor;
   rounding: Minor;
-  /** Already taken off the total. */
+  /** Already taken off the total: promotions and what was given by hand. */
   discount: Minor;
+  /** The part of the discount that came from promotions. */
+  promoted: Minor;
+  /** The list of prices it used, with the name it had. */
+  priceList: string | null;
   customer: SaleCustomer | null;
   /** Only for the business. */
   note: string;
@@ -70,15 +79,25 @@ export interface SaleLine {
   unit: Unit;
   /** What it took out of the stock. */
   stockQuantity: number;
+  /** Of a combo, what it took out of each product. */
+  parts: Array<{ productId: string; name: string; quantity: number }>;
   /** Already taken off the total. */
   discount: Minor;
   returned: number;
   name: string;
   presentationName: string | null;
   price: Minor;
+  /** The usual price, when it was sold at another one. */
+  regularPrice: Minor | null;
   quantity: number;
   tax: Minor;
   total: Minor;
+}
+export interface SalePromotion {
+  /** Null when it was for the whole sale. */
+  lineId: string | null;
+  name: string;
+  amount: Minor;
 }
 export interface Payment {
   id: string;
@@ -95,11 +114,12 @@ export interface SaleDetail extends Sale {
   by: string | null;
   lines: SaleLine[];
   payments: Payment[];
+  promotions: SalePromotion[];
   refunds: Refund[];
 }
 
 const SALE_COLUMNS = `s.id, s.number, s.created_at AS createdAt, s.base_currency AS baseCurrency, s.second_currency AS secondCurrency,
-  s.exchange_rate AS exchangeRate, s.total, s.tax, s.rounding, s.discount, s.note, s.customer_id AS customerId, (SELECT c.name FROM customers c WHERE c.id = s.customer_id) AS customerName,
+  s.exchange_rate AS exchangeRate, s.total, s.tax, s.rounding, s.discount, s.promoted, s.price_list AS priceList, s.note, s.customer_id AS customerId, (SELECT c.name FROM customers c WHERE c.id = s.customer_id) AS customerName,
   EXISTS (SELECT 1 FROM refunds r WHERE r.sale_id = s.id AND r.kind = 'cancel') AS cancelled,
   (SELECT COALESCE(SUM(r.total), 0) FROM refunds r WHERE r.sale_id = s.id) AS refunded`;
 interface CustomerRow { customerId: string | null; customerName: string | null }
@@ -112,8 +132,8 @@ type DiscountRow = { [K in keyof Discount]: Discount[K] | null };
 const toDiscount = ({ kind, value, gross }: DiscountRow): Discount | null => (kind && value && gross ? { kind, value, gross } : null);
 
 const OPEN_LINES = `SELECT l.id, l.sale_id AS saleId, l.product_id AS productId, COALESCE(p.name, l.name) AS name,
-  COALESCE(v.price, p.price, l.price) AS price, NULLIF((p.cost * COALESCE(v.units, 1000) + 500) / 1000, 0) AS cost,
-  v.id AS presentationId, v.name AS presentationName, COALESCE(v.units, 1000) AS units, COALESCE(p.unit, 'unit') AS unit, t.id AS taxId, t.name AS taxName,
+  COALESCE(v.price, p.price, l.price) AS price, NULLIF((${costOf("p")} * COALESCE(v.units, 1000) + 500) / 1000, 0) AS cost,
+  v.id AS presentationId, v.name AS presentationName, p.category_id AS categoryId, COALESCE(v.units, 1000) AS units, COALESCE(p.unit, 'unit') AS unit, t.id AS taxId, t.name AS taxName,
   COALESCE(t.rate, 0) AS taxRate, l.quantity
   FROM open_sale_lines l LEFT JOIN products p ON p.id = l.product_id
   LEFT JOIN product_presentations v ON v.id = l.presentation_id
@@ -123,12 +143,16 @@ export class Sales {
   private readonly driver: SqlDriver;
   private readonly deviceId: string;
   private readonly access: Access;
+  private readonly prices: Prices;
+  private readonly combos: Combos;
   private readonly getBusiness: () => Promise<Business | null>;
 
-  constructor(driver: SqlDriver, deviceId: string, access: Access, getBusiness: () => Promise<Business | null>) {
+  constructor(driver: SqlDriver, deviceId: string, access: Access, prices: Prices, combos: Combos, getBusiness: () => Promise<Business | null>) {
     this.driver = driver;
     this.deviceId = deviceId;
     this.access = access;
+    this.prices = prices;
+    this.combos = combos;
     this.getBusiness = getBusiness;
   }
 
@@ -136,28 +160,52 @@ export class Sales {
 
   async listOpen(): Promise<OpenSale[]> {
     const [sales, lines] = await Promise.all([
-      this.driver.all<DiscountRow & CustomerRow & { id: string; slot: number; note: string }>(
-        `SELECT o.id, slot, ${DISCOUNT}, note, customer_id AS customerId, c.name AS customerName FROM open_sales o LEFT JOIN customers c ON c.id = o.customer_id ORDER BY slot, o.id`),
+      this.driver.all<DiscountRow & CustomerRow & { id: string; slot: number; note: string; priceListId: string | null }>(
+        `SELECT o.id, slot, ${DISCOUNT}, note, o.price_list_id AS priceListId, customer_id AS customerId, c.name AS customerName FROM open_sales o LEFT JOIN customers c ON c.id = o.customer_id ORDER BY slot, o.id`),
       this.driver.all<OpenLine & { saleId: string }>(`${OPEN_LINES} ORDER BY l.position`),
     ]);
     return sales.map((sale) => ({
-      id: sale.id, slot: sale.slot, discount: toDiscount(sale), customer: toCustomer(sale), note: sale.note, lines: lines.filter((line) => line.saleId === sale.id).map(({ saleId: _, ...line }) => line),
+      id: sale.id, slot: sale.slot, discount: toDiscount(sale), customer: toCustomer(sale), note: sale.note, priceListId: sale.priceListId, lines: lines.filter((line) => line.saleId === sale.id).map(({ saleId: _, ...line }) => line),
     }));
   }
 
-  /** Whose sale it is and what to remember about it. An empty sale can have them too. */
-  async setInfo(sale: { id: string; slot: number; customer: SaleCustomer | null; note: string }): Promise<void> {
+  /**
+   * Whose sale it is and what to remember about it. An empty sale can have them too.
+   * A new customer brings the list of prices it has; the one it left goes with it. Says which list the sale has now.
+   */
+  async setInfo(sale: { id: string; slot: number; customer: SaleCustomer | null; note: string }): Promise<string | null> {
     this.access.needUser();
+    const [[old], [next]] = await Promise.all([
+      this.driver.all<{ customerId: string | null; list: string | null; own: string | null }>(
+        `SELECT o.customer_id AS customerId, o.price_list_id AS list, c.price_list_id AS own FROM open_sales o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.id = ?`, [sale.id]),
+      this.driver.all<{ list: string | null }>(`SELECT price_list_id AS list FROM customers WHERE id = ?`, [sale.customer?.id ?? null]),
+    ]);
+    const byHand = old && old.list !== old.own ? old.list : null;
+    const list = old && old.customerId === (sale.customer?.id ?? null) ? old.list : next?.list ?? byHand;
     const now = new Date().toISOString();
     await this.driver.batch([{
-      sql: `INSERT INTO open_sales (id, slot, customer_id, note, created_at, updated_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET customer_id = excluded.customer_id, note = excluded.note, updated_at = excluded.updated_at`,
-      params: [sale.id, sale.slot, sale.customer?.id ?? null, cleanNote(sale.note), now, now, this.deviceId],
+      sql: `INSERT INTO open_sales (id, slot, customer_id, note, price_list_id, created_at, updated_at, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET customer_id = excluded.customer_id, note = excluded.note, price_list_id = excluded.price_list_id, updated_at = excluded.updated_at`,
+      params: [sale.id, sale.slot, sale.customer?.id ?? null, cleanNote(sale.note), list, now, now, this.deviceId],
     }]);
+    return list;
+  }
+
+  /** Charges with another list of prices, whoever the customer is. It is like giving a discount. */
+  async setPriceList(sale: { id: string; slot: number }, listId: string | null): Promise<void> {
+    const by = this.access.need("discount");
+    const list = listId === null ? null : (await this.prices.lists()).find((one) => one.id === listId);
+    if (list === undefined) throw new StoreError("not_found");
+    const now = new Date().toISOString();
+    await this.driver.batch([{
+      sql: `INSERT INTO open_sales (id, slot, price_list_id, created_at, updated_at, device_id) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET price_list_id = excluded.price_list_id, updated_at = excluded.updated_at`,
+      params: [sale.id, sale.slot, listId, now, now, this.deviceId],
+    }, ...(list ? [this.access.log("list_used", sale.id, { name: list.name }, by, now)] : [])]);
   }
 
   /**
-   * Replaces the open sale, but not its customer or its note. It is a single write with nothing to wait for before it,
+   * Replaces the open sale, but not its customer, its note or its list of prices. It is a single write with nothing to wait for before it,
    * so quick taps are saved in the order they were made. The discount is only kept or removed here.
    */
   async saveOpen(sale: { id: string; slot: number; lines: readonly OpenLineInput[]; discount?: Discount | null }): Promise<void> {
@@ -196,14 +244,21 @@ export class Sales {
 
   async discardOpen(id: string): Promise<void> {
     this.access.needUser();
-    const [business, lines] = await Promise.all([this.getBusiness(), this.openLines(id)]);
+    const [business, lines, [open]] = await Promise.all([this.getBusiness(), this.openLines(id), this.driver.all<{ list: string | null }>(`SELECT price_list_id AS list FROM open_sales WHERE id = ?`, [id])]);
+    const amount = business && lines.length ? (await this.price(lines, business, open?.list ?? null, new Date())).total : 0;
     await this.driver.batch([
       ...this.closeOpen(id),
-      ...(business && lines.length ? [this.access.log("sale_discarded", null, { amount: saleAmounts(lines, business.pricesIncludeTax).total, currency: business.baseCurrency })] : []),
+      ...(business && lines.length ? [this.access.log("sale_discarded", null, { amount, currency: business.baseCurrency })] : []),
     ]);
   }
   private openLines(id: string): Promise<OpenLine[]> {
     return this.driver.all<OpenLine>(`${OPEN_LINES} WHERE l.sale_id = ? ORDER BY l.position`, [id]);
+  }
+
+  /** With the prices, lists and promotions of this moment. */
+  private async price(lines: readonly OpenLine[], business: Business, listId: string | null, now: Date): Promise<PricedSale & { listName: string | null }> {
+    const book = await this.prices.book([...new Set(lines.flatMap((line) => line.productId ?? []))]);
+    return { ...priceSale(lines, business.pricesIncludeTax, book, listId, now), listName: book.lists.find((one) => one.id === listId)?.name ?? null };
   }
 
   // Finished sales: written once and never changed.
@@ -220,14 +275,17 @@ export class Sales {
 
     const [business, lines, [open]] = await Promise.all([
       this.getBusiness(), this.openLines(id),
-      this.driver.all<DiscountRow & { user: string | null; approver: string | null; customerId: string | null; note: string }>(`SELECT ${DISCOUNT}, customer_id AS customerId, note, discount_user AS user, discount_approver AS approver FROM open_sales WHERE id = ?`, [id]),
+      this.driver.all<DiscountRow & { user: string | null; approver: string | null; customerId: string | null; note: string; list: string | null }>(`SELECT ${DISCOUNT}, price_list_id AS list, customer_id AS customerId, note, discount_user AS user, discount_approver AS approver FROM open_sales WHERE id = ?`, [id]),
     ]);
-    if (!business || !isSaleValid(lines, business.pricesIncludeTax)) throw new StoreError("invalid");
+    if (!business) throw new StoreError("invalid");
+    const at = new Date();
+    const priced = await this.price(lines, business, open?.list ?? null, at);
+    if (!isPricedSaleValid(lines, priced, business.pricesIncludeTax)) throw new StoreError("invalid");
     if (lines.some((line) => !line.productId && Object.keys(checkFreeItem(line)).length)) throw new StoreError("invalid");
     if (lines.some((line) => stockQuantity(line.quantity, line.units) === null)) throw new StoreError("invalid");
-    const gross = saleAmounts(lines, business.pricesIncludeTax).total;
+    const gross = priced.total;
     const discount = discountAmount(open ? toDiscount(open) : null, gross);
-    const amounts = discountedLines(lines, business.pricesIncludeTax, discount);
+    const amounts = chargedLines(priced, discount);
     const total = gross - discount;
     const tax = amounts.reduce((sum, line) => sum + line.tax, 0);
     if (total !== expectedTotal) throw new StoreError("sale_changed");
@@ -236,30 +294,46 @@ export class Sales {
 
     if (!(await this.driver.all(OPEN_SHIFT, [this.deviceId])).length) throw new StoreError("no_shift");
 
-    const now = new Date().toISOString();
+    const now = at.toISOString();
+    const parts = await this.combos.parts([...new Set(lines.flatMap((line) => line.productId ?? []))]);
+    /** Selling a combo takes out what it is made of. */
+    const takeParts = (line: OpenLine, lineId: string): Statement[] => (parts.get(line.productId ?? "") ?? []).flatMap((item) => {
+      const quantity = stockQuantity(line.quantity, item.quantity);
+      if (quantity === null || quantity > MAX_STOCK) throw new StoreError("invalid");
+      const partId = crypto.randomUUID();
+      return [
+        this.insert("sale_line_parts", { id: partId, sale_line_id: lineId, product_id: item.productId, quantity }, now),
+        moveStock({ productId: item.productId, kind: "combo", quantity: { sql: "-?", params: [quantity] }, salePartId: partId }, crypto.randomUUID(), now, this.deviceId),
+      ];
+    });
+    const promote = (one: PricedSale["promotion"], lineId: string | null): Statement[] => (one ? [this.insert("sale_promotions", {
+      id: crypto.randomUUID(), sale_id: id, sale_line_id: lineId, promotion_id: one.id, name: one.name, amount: one.amount,
+    }, now)] : []);
     const pay = (kind: Payment["kind"], method: Method, currency: string, amount: Minor, baseAmount: Minor, reference = "") => this.insert("payments", {
       id: crypto.randomUUID(), sale_id: id, kind, method, currency, exchange_rate: rateOf(currency, business), amount, base_amount: baseAmount, reference: cleanText(reference),
     }, now);
     try {
       await this.driver.batch([
         {
-          sql: `INSERT INTO sales (id, number, base_currency, second_currency, exchange_rate, prices_include_tax, total, tax, rounding, discount, customer_id, note,
+          sql: `INSERT INTO sales (id, number, base_currency, second_currency, exchange_rate, prices_include_tax, total, tax, rounding, discount, promoted, price_list, customer_id, note,
             shift_id, created_at, updated_at, device_id)
-            VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM sales WHERE device_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (${OPEN_SHIFT}), ?, ?, ?)`,
+            VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM sales WHERE device_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (${OPEN_SHIFT}), ?, ?, ?)`,
           params: [id, this.deviceId, business.baseCurrency, business.secondCurrency, business.exchangeRate, business.pricesIncludeTax ? 1 : 0,
-            total, tax, paid.rounding, discount, open?.customerId ?? null, open?.note ?? "", this.deviceId, now, now, this.deviceId],
+            total, tax, paid.rounding, discount + priced.promoted, priced.promoted, priced.listName, open?.customerId ?? null, open?.note ?? "", this.deviceId, now, now, this.deviceId],
         },
         ...lines.flatMap((line, position) => {
           const lineId = crypto.randomUUID();
           const sold = line.productId ? stockQuantity(line.quantity, line.units) : null;
           const saved = this.insert("sale_lines", {
-            id: lineId, sale_id: id, presentation_id: line.presentationId, presentation_name: line.presentationName, stock_quantity: sold, position, product_id: line.productId, name: line.name, price: line.price, cost: line.cost,
+            id: lineId, sale_id: id, presentation_id: line.presentationId, presentation_name: line.presentationName, stock_quantity: sold, position, product_id: line.productId, name: line.name, price: priced.lines[position]!.price, regular_price: priced.lines[position]!.regularPrice, cost: line.cost,
             quantity: line.quantity, tax_name: line.taxName, tax_rate: line.taxRate, ...amounts[position]!,
           }, now);
-          return sold === null ? [saved] : [saved, moveStock({
+          const promoted = promote(priced.lines[position]!.promotion, lineId);
+          return sold === null ? [saved] : [saved, ...promoted, moveStock({
             productId: line.productId!, kind: "sale", quantity: { sql: "-?", params: [sold] }, saleLineId: lineId,
-          }, crypto.randomUUID(), now, this.deviceId)];
+          }, crypto.randomUUID(), now, this.deviceId), ...takeParts(line, lineId)];
         }),
+        ...promote(priced.promotion, null),
         ...payment.tenders.map((one, n) => pay("received", one.method, one.currency, one.amount, paid.bases[n]!, one.reference)),
         ...(paid.change > 0 ? [pay("change", "cash", payment.changeCurrency, paid.change, paid.changeBase)] : []),
         ...this.closeOpen(id),
@@ -292,16 +366,19 @@ export class Sales {
   }
 
   async get(id: string): Promise<SaleDetail | null> {
-    const [sales, lines, payments, refunds, items] = await Promise.all([
+    const [sales, lines, parts, payments, promotions, refunds, items] = await Promise.all([
       this.driver.all<SaleRow & { by: string | null }>(`SELECT ${SALE_COLUMNS}, ${doneBy("s.id", "'sale'")} AS by FROM sales s WHERE s.id = ?`, [id]),
-      this.driver.all<SaleLine>(
+      this.driver.all<Omit<SaleLine, "parts">>(
         `SELECT l.id, l.product_id AS productId, COALESCE(p.unit, 'unit') AS unit, COALESCE(l.stock_quantity, l.quantity) AS stockQuantity, l.name,
-          l.presentation_name AS presentationName, l.price, l.quantity, l.tax, l.total, l.discount,
+          l.presentation_name AS presentationName, l.price, l.regular_price AS regularPrice, l.quantity, l.tax, l.total, l.discount,
           (SELECT COALESCE(SUM(r.quantity), 0) FROM refund_lines r WHERE r.sale_line_id = l.id) AS returned
           FROM sale_lines l LEFT JOIN products p ON p.id = l.product_id WHERE l.sale_id = ? ORDER BY l.position`, [id]),
+      this.driver.all<SaleLine["parts"][number] & { lineId: string }>(
+        `SELECT c.sale_line_id AS lineId, c.product_id AS productId, p.name, c.quantity FROM sale_lines l JOIN sale_line_parts c ON c.sale_line_id = l.id JOIN products p ON p.id = c.product_id WHERE l.sale_id = ? ORDER BY c.rowid`, [id]),
       this.driver.all<Payment>(
         `SELECT id, kind, method, currency, exchange_rate AS exchangeRate, amount, base_amount AS baseAmount, reference
           FROM payments WHERE sale_id = ? ORDER BY kind DESC, rowid`, [id]),
+      this.driver.all<SalePromotion>(`SELECT sale_line_id AS lineId, name, amount FROM sale_promotions WHERE sale_id = ? ORDER BY rowid`, [id]),
       this.driver.all<Omit<Refund, "items" | "back"> & { backMethod: OtherMethod | null; backCurrency: string; backAmount: number; backBase: number }>(
         `SELECT r.id, r.kind, r.reason, r.note, r.currency, r.total, r.amount, r.created_at AS createdAt,
           r.back_method AS backMethod, r.back_currency AS backCurrency, r.back_amount AS backAmount, r.back_base AS backBase,
@@ -312,7 +389,7 @@ export class Sales {
           WHERE r.sale_id = ? ORDER BY i.rowid`, [id]),
     ]);
     return sales[0] ? {
-      ...toSale(sales[0]), lines, payments,
+      ...toSale(sales[0]), lines: lines.map((line) => ({ ...line, parts: parts.filter((part) => part.lineId === line.id).map(({ lineId: _, ...part }) => part) })), payments, promotions,
       refunds: refunds.map(({ backMethod, backCurrency, backAmount, backBase, ...refund }) => ({
         ...refund, back: backMethod && { method: backMethod, currency: backCurrency, amount: backAmount, base: backBase }, items: items.filter((item) => item.refundId === refund.id).map(({ lineId, quantity, damaged }) => ({ lineId, quantity, damaged: damaged === 1 })),
       })),

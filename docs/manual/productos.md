@@ -30,6 +30,14 @@ Para media libra de un producto que se vende por libra, escribe que contiene 0.5
 
 Todas descuentan de las mismas existencias: vender una caja de 24 descuenta 24 unidades.
 
+## Tallas, colores y combos
+
+**Agregar tallas o colores** convierte un producto en varios, y **Armar un combo** junta varios productos con un solo precio. Lo explica la página [Variantes y combos](variantes-y-combos.md).
+
+## Etiquetas
+
+En un producto ya guardado, **Imprimir etiquetas** hace una hoja con su código de barras. Lo explica la página [Etiquetas y catálogo](etiquetas-y-catalogo.md).
+
 ## Cuánto ganas
 
 Al escribir el costo y el precio aparece **"Ganas en cada uno"**. Es el precio, menos el impuesto, menos el costo. El porcentaje indica qué parte del precio sin impuesto te queda.
@@ -37,6 +45,10 @@ Al escribir el costo y el precio aparece **"Ganas en cada uno"**. Es el precio, 
 El costo se actualiza solo cuando anotas una compra. **Comparar proveedores** muestra a quién se lo compraste y a qué precio.
 
 Si el costo es mayor que el precio, dice **"Pierdes en cada uno"** en rojo.
+
+## Precio por cantidad y listas
+
+En un producto ya guardado, **Precio por cantidad y listas** permite cobrar menos al llevar varios o dar otro precio a ciertos clientes. Lo explica la página [Promociones](promociones.md).
 
 ## Buscar
 

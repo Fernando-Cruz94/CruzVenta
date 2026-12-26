@@ -8,7 +8,7 @@ const dialog = () => page.locator("dialog").last();
 const inDialog = (name) => dialog().getByRole("button", { name, exact: true });
 const none = async (locator, why) => assert.equal(await locator.count(), 0, why);
 const option = (name) => page.locator("label.check", { hasText: new RegExp(`^${name}`) });
-const saved = async (work) => { await work(); await text("Guardado"); await page.locator(".toast").waitFor({ state: "detached" }); };
+const saved = async (work) => { await work(); await page.locator(".toast", { hasText: "Guardado" }).waitFor(); await page.locator(".toast").waitFor({ state: "detached" }); };
 const primary = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--primary").trim());
 const drawing = async () => Buffer.from((await page.evaluate(() => {
   const canvas = Object.assign(document.createElement("canvas"), { width: 900, height: 400 });

@@ -28,7 +28,7 @@ export class Customers {
   async list({ text = "", limit }: { text?: string; limit: number }): Promise<Customer[]> {
     this.access.needUser();
     const { where, params } = this.filter(text);
-    return this.driver.all<Customer>(`SELECT id, name, phone, notes FROM customers ${where} ORDER BY name_search, id LIMIT ?`, [...params, limit]);
+    return this.driver.all<Customer>(`SELECT id, name, phone, notes, price_list_id AS priceListId FROM customers ${where} ORDER BY name_search, id LIMIT ?`, [...params, limit]);
   }
   async count(text = ""): Promise<number> {
     this.access.needUser();
@@ -44,20 +44,23 @@ export class Customers {
     return { count: rows.reduce((sum, row) => sum + row.count, 0), totals: rows.map(({ currency, amount }) => ({ currency, amount })), lastAt: rows[0]?.lastAt ?? null };
   }
 
-  /** With an id that is not saved yet, creates it: asking twice makes only one. */
-  async save(input: CustomerInput, id: string): Promise<Customer> {
+  /** With an id that is not saved yet, creates it: asking twice makes only one. Without `priceListId` it keeps its list of prices. */
+  async save(input: CustomerInput & { priceListId?: string | null }, id: string): Promise<Customer> {
     this.access.needUser();
     if (Object.keys(checkCustomer(input)).length) throw new StoreError("invalid");
-    const saved: Customer = { id, name: cleanText(input.name), phone: cleanText(input.phone), notes: cleanText(input.notes) };
-    const values = { name: saved.name, name_search: searchText(saved.name), phone: saved.phone, phone_digits: phoneDigits(saved.phone), notes: saved.notes };
-    const now = new Date().toISOString();
-    const [known] = await this.driver.all<{ removed: number }>(`SELECT deleted_at IS NOT NULL AS removed FROM customers WHERE id = ?`, [id]);
+    const [known] = await this.driver.all<{ removed: number; list: string | null }>(`SELECT deleted_at IS NOT NULL AS removed, price_list_id AS list FROM customers WHERE id = ?`, [id]);
     if (known?.removed) throw new StoreError("not_found");
+    const priceListId = input.priceListId === undefined ? known?.list ?? null : input.priceListId;
+    // A better price for somebody is for an owner to decide.
+    const by = priceListId !== (known?.list ?? null) ? this.access.need("promotions") : null;
+    const saved: Customer = { id, priceListId, name: cleanText(input.name), phone: cleanText(input.phone), notes: cleanText(input.notes) };
+    const values = { name: saved.name, name_search: searchText(saved.name), phone: saved.phone, phone_digits: phoneDigits(saved.phone), notes: saved.notes, price_list_id: priceListId };
+    const now = new Date().toISOString();
     const row = { ...values, updated_at: now, device_id: this.deviceId };
     await this.driver.batch([
       known ? { sql: `UPDATE customers SET ${Object.keys(row).map((column) => `${column} = ?`).join(", ")} WHERE id = ?`, params: [...Object.values(row), id] }
         : insertRow("customers", { id, ...values }, now, this.deviceId),
-      this.access.log(known ? "customer_changed" : "customer_new", id, { name: saved.name }, null, now),
+      this.access.log(known ? "customer_changed" : "customer_new", id, { name: saved.name }, by, now),
     ]);
     return saved;
   }

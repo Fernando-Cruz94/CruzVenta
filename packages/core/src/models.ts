@@ -4,6 +4,7 @@ import { findCurrency } from "./currencies.ts";
 import { MAX_MINOR, RATE_SCALE, TAX_SCALE } from "./money.ts";
 import { checkPresentation, isStockAmount, UNITS, type PresentationInput, type Unit } from "./stock.ts";
 import { cleanText } from "./text.ts";
+import type { GroupSummary } from "./variants.ts";
 
 export interface BusinessInput {
   name: string;
@@ -79,6 +80,15 @@ export interface Product {
   stock: number | null;
   minStock: number | null;
   presentationCount: number;
+  /** Of a variant: its group, and what makes it different, like "M · Blue". */
+  groupId: string | null;
+  variant: string | null;
+  /** Only in lists that show each group once. */
+  group?: GroupSummary;
+  /** How many products a combo is made of. Zero for the rest. */
+  comboCount: number;
+  /** How many combos can be sold with what there is. Null when nothing it has is followed. */
+  comboLeft: number | null;
   /** Changes with every new photo; null when there is none. */
   photoVersion: string | null;
 }
@@ -88,7 +98,8 @@ export type Issue =
   | "currency_required" | "currency_same" | "currency_prices_too_big" | "rate_invalid" | "tax_invalid"
   | "cost_invalid" | "price_invalid" | "price_required" | "rounding_invalid"
   | "amount_required" | "note_required" | "stock_quantity" | "units_invalid" | "presentation_name_too_long" | "presentation_invalid" | "unit_invalid"
-  | "user_name_too_long" | "pin_invalid" | "discount_invalid" | "card_number";
+  | "user_name_too_long" | "pin_invalid" | "discount_invalid" | "card_number"
+  | "promo_name_too_long" | "promo_percent" | "promo_units" | "promo_category" | "promo_items" | "promo_reward" | "promo_days";
 export type Issues<T> = Partial<Record<keyof T, Issue>>;
 
 const isAmount = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= MAX_MINOR;

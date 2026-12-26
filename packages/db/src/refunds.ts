@@ -1,5 +1,5 @@
 import {
-  baseToSecond, cleanText, getCurrency, inBase, isReturnValid, rateOf, refundCash, refundNoteIssue, returnedAmounts,
+  baseToSecond, cleanText, divideRounded, getCurrency, inBase, isReturnValid, rateOf, refundCash, refundNoteIssue, returnedAmounts,
   type Business, type CashTerms, type Minor, type OtherMethod, type RefundReason,
 } from "@cruzventa/core";
 import type { Access } from "./access.ts";
@@ -152,12 +152,19 @@ export class Refunds {
     if (!line.productId) return [saved];
     const back = BigInt(item.quantity) * BigInt(line.stockQuantity);
     if (back % BigInt(line.quantity) !== 0n) throw new StoreError("invalid");
-    const params = [Number(back / BigInt(line.quantity))];
-    const move = { productId: line.productId, refundLineId: lineId };
+    /** Counted from the start, so what comes back little by little adds up to what went out. */
+    const until = (quantity: number, returned: number) => Number(divideRounded(BigInt(quantity) * BigInt(returned), BigInt(line.quantity)));
+    const products = line.parts.length
+      ? line.parts.map((part) => ({ productId: part.productId, quantity: until(part.quantity, line.returned + item.quantity) - until(part.quantity, line.returned) }))
+      : [{ productId: line.productId, quantity: Number(back / BigInt(line.quantity)) }];
+    return [saved, ...products.flatMap(({ productId, quantity }) => this.moveBack({ productId, refundLineId: lineId }, quantity, item.damaged, now))];
+  }
+
+  private moveBack(move: { productId: string; refundLineId: string }, quantity: number, damaged: boolean, now: string): Statement[] {
+    const params = [quantity];
     return [
-      saved,
       moveStock({ ...move, kind: "refund", quantity: { sql: "?", params } }, crypto.randomUUID(), now, this.deviceId),
-      ...(item.damaged ? [moveStock({ ...move, kind: "waste", reason: "damaged", quantity: { sql: "-?", params } }, crypto.randomUUID(), now, this.deviceId)] : []),
+      ...(damaged ? [moveStock({ ...move, kind: "waste", reason: "damaged", quantity: { sql: "-?", params } }, crypto.randomUUID(), now, this.deviceId)] : []),
     ];
   }
 }

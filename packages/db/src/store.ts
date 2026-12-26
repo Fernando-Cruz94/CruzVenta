@@ -1,5 +1,5 @@
 import {
-  checkBusiness, checkCategory, checkProduct, checkTax, cleanText, codeVariants, getCurrency, MAX_MINOR, searchText,
+  checkBusiness, checkCategory, checkProduct, checkTax, cleanText, codeVariants, getCurrency, MAX_MINOR, newStoreCode, searchText,
   BRAND_COLORS, MODULES, readBrandColor, readModules, type BrandColor, type Business, type BusinessInput, type Category, type CategoryColor, type CategoryInput,
   type Module, type NumberFormat, type Presentation, type PresentationInput, type Product, type ProductInput, type Tax, type TaxInput,
 } from "@cruzventa/core";
@@ -7,22 +7,30 @@ import { Access } from "./access.ts";
 import { Bills } from "./bills.ts";
 import { Cash } from "./cash.ts";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
+import { Combos } from "./combos.ts";
 import { Customers } from "./customers.ts";
 import { StoreError } from "./errors.ts";
+import { Expiry } from "./expiry.ts";
 import { Exports } from "./exports.ts";
 import { ProductImport } from "./imports.ts";
+import { Prices } from "./prices.ts";
 import { Refunds } from "./refunds.ts";
 import { Reports } from "./reports.ts";
 import { Sales } from "./sales.ts";
-import { escapeLike, forgetCounted, insertRow, moveStock, startTracking, stockOf } from "./rows.ts";
+import { costOf, escapeLike, forgetCounted, insertRow, marks, moveStock, startTracking, stockOf } from "./rows.ts";
 import { migrate } from "./schema.ts";
 import { Stock } from "./stock.ts";
+import { Variants } from "./variants.ts";
 
 export interface ProductQuery {
   text?: string;
   categoryId?: string | null;
   /** Only what is running out: at its minimum or with nothing left. */
   low?: boolean;
+  /** Each group of variants once, as its first one that matches, with what the whole group has. */
+  grouped?: boolean;
+  /** Without combos, which cannot be bought or counted. */
+  stocked?: boolean;
   limit: number;
   offset?: number;
 }
@@ -50,13 +58,14 @@ export interface Found {
   presentation: Presentation | null;
 }
 
-const PRODUCT_COLUMNS = `p.id, p.name, p.code, p.category_id AS categoryId, p.tax_id AS taxId, p.cost, p.price,
+const PRODUCT_COLUMNS = `p.id, p.name, p.code, p.category_id AS categoryId, p.tax_id AS taxId, ${costOf("p")} AS cost, p.price,
   p.unit, p.min_stock AS minStock, CASE p.tracked WHEN 1 THEN ${stockOf("p.id")} END AS stock,
   (SELECT COUNT(*) FROM product_presentations v WHERE v.product_id = p.id AND v.deleted_at IS NULL) AS presentationCount,
+  p.group_id AS groupId, p.variant_first || COALESCE(' · ' || NULLIF(p.variant_second, ''), '') AS variant, (SELECT COUNT(*) FROM combo_items i WHERE i.combo_id = p.id) AS comboCount,
+  (SELECT MIN(MAX(0, ${stockOf("x.id")}) / i.quantity) * 1000 FROM combo_items i JOIN products x ON x.id = i.product_id AND x.tracked = 1 WHERE i.combo_id = p.id) AS comboLeft,
   f.version AS photoVersion FROM products p LEFT JOIN product_photos f ON f.product_id = p.id`;
 
 const PRESENTATION_COLUMNS = `id, name, units, price, code FROM product_presentations`;
-const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
 
 export class Store {
   readonly access: Access;
@@ -65,10 +74,14 @@ export class Store {
   readonly sales: Sales;
   readonly bills: Bills;
   readonly customers: Customers;
+  readonly prices: Prices;
   readonly exports: Exports;
   readonly products: ProductImport;
   readonly cash: Cash;
   readonly stock: Stock;
+  readonly combos: Combos;
+  readonly variants: Variants;
+  readonly expiry: Expiry;
   private readonly driver: SqlDriver;
   private readonly deviceId: string;
 
@@ -76,7 +89,12 @@ export class Store {
     this.driver = driver;
     this.deviceId = deviceId;
     this.access = new Access(driver, deviceId);
-    this.sales = new Sales(driver, deviceId, this.access, () => this.getBusiness());
+    this.prices = new Prices(driver, deviceId, this.access, () => this.getBusiness());
+    const getProduct = (id: string) => this.getProduct(id);
+    this.combos = new Combos(driver, deviceId, this.access, getProduct);
+    this.variants = new Variants(driver, deviceId, this.access, getProduct);
+    this.expiry = new Expiry(driver, deviceId, this.access);
+    this.sales = new Sales(driver, deviceId, this.access, this.prices, this.combos, () => this.getBusiness());
     this.refunds = new Refunds(driver, deviceId, this.access, () => this.getBusiness(), (id) => this.sales.get(id));
     this.reports = new Reports(driver, this.access);
     this.bills = new Bills(driver, deviceId, this.access, () => this.getBusiness());
@@ -203,10 +221,12 @@ export class Store {
     const shift = getCurrency(to).decimals - getCurrency(from).decimals;
     if (!shift) return [];
     const factor = 10 ** Math.abs(shift);
+    const specials = [["list_prices", "price"], ["quantity_prices", "price"], ["promotions", "min_total"]] as const;
     if (shift > 0) {
       const tooBig = await this.driver.all(
         `SELECT 1 FROM products WHERE MAX(cost, price) > ? UNION ALL SELECT 1 FROM open_sale_lines WHERE price > ?
-          UNION ALL SELECT 1 FROM product_presentations WHERE price > ? LIMIT 1`, Array(3).fill(Math.floor(MAX_MINOR / factor)));
+          UNION ALL SELECT 1 FROM product_presentations WHERE price > ? ${specials.map(([table, column]) => `UNION ALL SELECT 1 FROM ${table} WHERE ${column} > ?`).join(" ")}
+          UNION ALL SELECT 1 FROM promotions WHERE value_kind = 'amount' AND value > ? LIMIT 1`, Array(7).fill(Math.floor(MAX_MINOR / factor)));
       if (tooBig.length) throw new StoreError("currency_prices_too_big");
     }
     const scaled = (column: string) => (shift > 0 ? `${column} * ${factor}` : `(${column} + ${factor / 2}) / ${factor}`);
@@ -217,6 +237,10 @@ export class Store {
       sql: `UPDATE product_presentations SET price = ${scaled("price")}, updated_at = ?, device_id = ?`,
       params: [this.now(), this.deviceId],
     }, {
+      sql: `UPDATE promotions SET value = MAX(1, ${scaled("value")}) WHERE value_kind = 'amount' AND kind <> 'bundle'`,
+    }, ...specials.map(([table, column]) => ({
+      sql: `UPDATE ${table} SET ${column} = ${column === "min_total" ? `IIF(min_total = 0, 0, MAX(1, ${scaled(column)}))` : scaled(column)}, updated_at = ?, device_id = ?`, params: [this.now(), this.deviceId],
+    })), {
       sql: `UPDATE open_sale_lines SET price = MAX(1, ${scaled("price")}), updated_at = ?, device_id = ? WHERE price IS NOT NULL`,
       params: [this.now(), this.deviceId],
     }];
@@ -273,16 +297,26 @@ export class Store {
 
   async countProducts(query: Omit<ProductQuery, "limit" | "offset"> = {}): Promise<number> {
     const { where, params } = this.productFilter(query);
-    const rows = await this.driver.all<{ total: number }>(`SELECT COUNT(*) AS total FROM products p ${where}`, params);
+    const rows = await this.driver.all<{ total: number }>(`SELECT COUNT(${query.grouped ? "DISTINCT COALESCE(p.group_id, p.id)" : "*"}) AS total FROM products p ${where}`, params);
     return rows[0]!.total;
   }
 
-  listProducts(query: ProductQuery): Promise<Product[]> {
+  async listProducts(query: ProductQuery): Promise<Product[]> {
     const { where, params } = this.productFilter(query);
-    return this.driver.all<Product>(
-      `SELECT ${PRODUCT_COLUMNS} ${where} ORDER BY p.name_search, p.id LIMIT ? OFFSET ?`,
+    // Most shops have no variants, and then there is nothing to put together.
+    const grouped = query.grouped && (await this.driver.all(`SELECT 1 FROM product_groups LIMIT 1`)).length > 0;
+    const found = await this.driver.all<Product>(
+      `SELECT ${PRODUCT_COLUMNS} ${grouped ? `WHERE p.id IN (SELECT id FROM (SELECT p.id, MIN(p.variant_position) FROM products p ${where} GROUP BY COALESCE(p.group_id, p.id)))` : where}
+        ORDER BY p.name_search, p.id LIMIT ? OFFSET ?`,
       [...params, query.limit, query.offset ?? 0],
     );
+    if (!grouped) return found;
+    const groups = await this.variants.summaries(found.flatMap((product) => product.groupId ?? []));
+    // The last one of a group is shown as itself.
+    return found.map((product) => {
+      const group = groups.get(product.groupId ?? "");
+      return group && group.count > 1 ? { ...product, group } : product;
+    });
   }
 
   async getProduct(id: string): Promise<Product | null> {
@@ -314,7 +348,10 @@ export class Store {
     const exact = await this.findByCode(text);
     if (exact) return exact;
     const found = await this.listProducts({ text, limit: 2 });
-    return found.length === 1 ? { product: found[0]!, presentation: null } : null;
+    if (found.length === 1) return { product: found[0]!, presentation: null };
+    // Several sizes of the same shirt are one thing to choose from.
+    const groups = await this.listProducts({ text, limit: 2, grouped: true });
+    return groups.length === 1 ? { product: groups[0]!, presentation: null } : null;
   }
 
   async getPhoto(productId: string): Promise<string | null> {
@@ -331,13 +368,16 @@ export class Store {
     await this.checkCodes([code, ...(presentations ?? []).map((item) => item.code)], id, presentations === undefined);
     const before = id ? await this.getProduct(id) : null;
     if (id && !before) throw new StoreError("not_found");
+    if (before?.comboCount && (input.tracked || presentations?.length)) throw new StoreError("invalid");
+    // The name of a variant comes from its group.
+    const name = before?.groupId ? before.name : cleanText(input.name);
     const productId = id ?? crypto.randomUUID();
     const now = this.now();
     const statements = [
       this.upsert("products", productId, !id, {
-        name: cleanText(input.name), name_search: searchText(input.name), code,
+        name, name_search: searchText(name), code,
         category_id: input.categoryId, tax_id: input.taxId, cost: input.cost, price: input.price,
-        ...(input.unit !== undefined && { unit: input.unit }), ...(input.minStock !== undefined && { min_stock: input.minStock }),
+        ...(input.unit !== undefined && !before?.comboCount && { unit: input.unit }), ...(input.minStock !== undefined && { min_stock: input.minStock }),
       }),
       ...(presentations ? this.replacePresentations(productId, presentations, now) : []),
     ];
@@ -358,7 +398,6 @@ export class Store {
         params: [productId, photo, crypto.randomUUID(), now, now, this.deviceId],
       });
     }
-    const name = cleanText(input.name);
     const currency = (await this.getBusiness())?.baseCurrency;
     const known = before && presentations ? await this.presentations(productId) : [];
     // A box has its own price, and changing it matters as much.
@@ -387,6 +426,24 @@ export class Store {
       }, this.access.log("product_price", productId, { name: presentationId ? `${product.name} · ${item.name}` : product.name, from: item.price, to: price, currency }, by, now)];
     }));
     await this.driver.batch(statements.flat());
+  }
+
+  /** Gives a code to what has none. */
+  async giveCodes(items: ReadonlyArray<{ productId: string; presentationId: string | null }>): Promise<void> {
+    const by = this.access.need("products");
+    const now = this.now();
+    const statements: Statement[] = [];
+    const used = new Set<string>();
+    for (const { productId, presentationId } of items) {
+      let code = newStoreCode();
+      while (used.has(code) || (await this.findByCode(code))) code = newStoreCode();
+      used.add(code);
+      statements.push({
+        sql: `UPDATE ${presentationId ? "product_presentations" : "products"} SET code = ?, updated_at = ?, device_id = ? WHERE id = ? AND code IS NULL AND deleted_at IS NULL`,
+        params: [code, now, this.deviceId, presentationId ?? productId],
+      }, this.access.log("product_changed", productId, { name: (await this.getProduct(productId))?.name }, by, now));
+    }
+    if (statements.length) await this.driver.batch(statements);
   }
 
   /** A code belongs to one thing only, counting every product and presentation. */
@@ -428,6 +485,8 @@ export class Store {
   async deleteProduct(id: string): Promise<void> {
     const by = this.access.need("products");
     const product = await this.getProduct(id);
+    const [combo] = await this.combos.using(id);
+    if (combo) throw new StoreError("in_combo", combo);
     const now = this.now();
     await this.driver.batch([
       this.softDelete("products", id),
@@ -452,12 +511,12 @@ export class Store {
     };
   }
 
-  private productFilter({ text = "", categoryId, low }: Omit<ProductQuery, "limit" | "offset">) {
+  private productFilter({ text = "", categoryId, low, stocked }: Omit<ProductQuery, "limit" | "offset">) {
     const found = this.textFilter(text);
     const stock = stockOf("p.id");
     return {
       where: `WHERE p.deleted_at IS NULL${categoryId ? " AND p.category_id = ?" : ""}${found.sql}${
-        low ? ` AND p.tracked = 1 AND ${stock} <= COALESCE(p.min_stock, 0)` : ""}`,
+        low ? ` AND p.tracked = 1 AND ${stock} <= COALESCE(p.min_stock, 0)` : ""}${stocked ? " AND NOT EXISTS (SELECT 1 FROM combo_items i WHERE i.combo_id = p.id)" : ""}`,
       params: [...(categoryId ? [categoryId] : []), ...found.params],
     };
   }

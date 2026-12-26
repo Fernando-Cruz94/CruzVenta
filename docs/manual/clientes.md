@@ -31,6 +31,10 @@ En **Reportes → Ver por → Cliente** ves quién compró más en las fechas qu
 
 Toca el cliente y luego **Editar**. Si lo quitas, sale de la lista, pero sus ventas conservan el nombre. Si usas PIN, quitar un cliente necesita al dueño.
 
+## Darle otros precios
+
+Si tienes [listas de precios](promociones.md), al editar un cliente puedes elegir la suya. Se usará sola en sus ventas. Si usas PIN, eso lo hace el dueño.
+
 ## Privacidad
 
 Los datos de tus clientes se quedan en tu equipo. Van también en las [copias de seguridad](respaldo.md) y en los archivos de [Excel](excel.md): cuida a quién se los das.

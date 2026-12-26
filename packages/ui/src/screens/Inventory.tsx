@@ -63,6 +63,7 @@ export function Inventory() {
         <section className="panel stack">
           <button type="button" className="button primary large" onClick={() => start(() => setDialog({ kind: "pick", action: "received" }))}>{t("stock_received")}</button>
           <div className="cash-actions">
+            {uses("expiry") && <button type="button" className="button" onClick={() => go("expiry")}>{t("expiry")}</button>}
             {uses("bills") && <button type="button" className="button" onClick={() => go("bills", "buy")}>{t("purchase_write")}</button>}
             <button type="button" className="button" onClick={() => start(() => setDialog({ kind: "pick", action: "house" }))}>{t("stock_house")}</button>
             <button type="button" className="button" onClick={() => start(() => setDialog({ kind: "pick", action: "waste" }))}>{t("stock_waste")}</button>
@@ -108,7 +109,7 @@ export function Inventory() {
         </section>
       </div>
       {dialog?.kind === "pick" && (
-        <ProductPicker title={t(`stock_${dialog.action}`)} onClose={() => setDialog(null)}
+        <ProductPicker stocked title={t(`stock_${dialog.action}`)} onClose={() => setDialog(null)}
           onPick={(product) => setDialog({ kind: "move", action: dialog.action, product })} onUnknown={(code) => setDialog({ kind: "create", action: dialog.action, code })} />
       )}
       {dialog?.kind === "create" && (

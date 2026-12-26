@@ -5,7 +5,7 @@ import {
 import type { Access } from "./access.ts";
 import type { SqlDriver, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
-import { insertRow, saveOnce, stockOf } from "./rows.ts";
+import { costOf, insertRow, saveOnce, stockOf } from "./rows.ts";
 
 /** More than this in one file would be too slow on a phone. */
 export const MAX_IMPORT = 10_000;
@@ -106,7 +106,7 @@ export class ProductImport {
     if (rows.length > MAX_IMPORT) throw new StoreError("too_many");
     if (!(await this.business())) throw new StoreError("invalid");
     const [catalog, boxes, groups, taxes] = await Promise.all([
-      this.driver.all<Known>(`SELECT id, name, name_search AS search, code, category_id AS categoryId, tax_id AS taxId, cost, price, unit, min_stock AS minStock, tracked FROM products WHERE deleted_at IS NULL ORDER BY rowid`),
+      this.driver.all<Known>(`SELECT id, name, name_search AS search, code, category_id AS categoryId, tax_id AS taxId, ${costOf("products")} AS cost, price, unit, min_stock AS minStock, MAX(tracked, EXISTS (SELECT 1 FROM combo_items c WHERE c.combo_id = products.id)) AS tracked FROM products WHERE deleted_at IS NULL ORDER BY rowid`),
       this.driver.all<{ code: string }>(`SELECT v.code FROM product_presentations v JOIN products p ON p.id = v.product_id WHERE v.deleted_at IS NULL AND p.deleted_at IS NULL AND v.code IS NOT NULL`),
       this.driver.all<{ id: string; name: string }>(`SELECT id, name FROM categories WHERE deleted_at IS NULL`),
       this.driver.all<{ id: string; name: string }>(`SELECT id, name FROM taxes WHERE deleted_at IS NULL`),

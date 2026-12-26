@@ -27,7 +27,8 @@ Es la forma rápida: solo suma existencias. Para anotar también el costo, el pr
 1. Entra a **Inventario** y toca **Llegó mercancía**.
 2. Busca el producto o lee su código con la cámara.
 3. Escribe cuánto entró. Si tiene cajas, puedes escribir cajas y unidades sueltas a la vez.
-4. Revisa cuánto quedará y toca **Guardar**.
+4. Si quieres, escribe la fecha en que vence. Lo explica la página [Vencimientos](vencimientos.md).
+5. Revisa cuánto quedará y toca **Guardar**.
 
 Después vuelves a la lista, para seguir con el siguiente producto. Si lees un código que no existe, puedes crear el producto ahí mismo.
 

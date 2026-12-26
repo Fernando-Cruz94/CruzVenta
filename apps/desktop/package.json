@@ -1,7 +1,7 @@
 {
   "name": "@cruzventa/desktop",
   "productName": "CruzVenta",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "CruzVenta for Windows",
   "author": "Fernando Cruz",

@@ -1,6 +1,25 @@
 # Changelog
 
-## Unreleased (0.0.3)
+## Unreleased (0.0.4)
+
+### Added
+- Promotions that apply by themselves: money or a percentage off products or a category, 2 for 1 and similar, buy this and get that, and a discount on the total. Each one can have dates and days of the week.
+- The sale says when a little more would complete a promotion.
+- Price lists, such as wholesale, with a general percentage or a price written for each product and presentation. A customer can have one, or it can be chosen in the sale.
+- Prices by quantity.
+- Each product gets only one special price: the best one for the customer. The ticket and the finished sale say which one.
+- Promotions and other prices can be hidden, like the other parts of the program.
+- Variants: sizes, colors or any other options of a product, each with its price, code and stock, shown as one product in the lists.
+- Combos: several products with one price. Selling one takes what it has inside out of the stock, and a return gives back exactly that.
+- Expiry dates for what arrives, with a warning on the start screen and while selling. What expires first goes out first, and what expired can be taken out as waste.
+- Labels with bar codes, in three sizes, for an ordinary printer. Products without a code can get one.
+- Catalog as a PDF with photos and prices, to share or print.
+- Expiry dates, variants and combos, and labels and catalog can be hidden.
+
+### Fixed
+- A message on screen no longer blocks the button under it.
+
+## 0.0.3
 
 ### Added
 - Suppliers, with what was bought from each one and what is owed.
