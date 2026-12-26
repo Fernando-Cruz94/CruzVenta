@@ -56,7 +56,7 @@ Lo que no cuentes se queda como estaba.
 
 ## Historial
 
-**Ver y mover existencias** muestra todo lo que entró y salió de un producto, con fecha y cuánto quedó. Nada se borra. Si te equivocas, haz otra corrección.
+**Ver y mover existencias** muestra todo lo que entró y salió de un producto, con fecha, cuánto quedó y, si usas PIN, quién lo hizo. Nada se borra. Si te equivocas, haz otra corrección.
 
 ## Usar la cámara como lector
 

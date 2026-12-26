@@ -1,13 +1,15 @@
 import { useRef, useState, type FormEvent } from "react";
 import {
-  cashDue, dueInSecond, formatMoney, formatScaled, getCurrency, MAX_MINOR, parseMoney, RATE_DECIMALS, settleCash,
+  cashDue, dueInSecond, formatMoney, formatScaled, getCurrency, leftToPay, MAX_MINOR, MAX_TENDERS, METHODS, parseMoney, RATE_DECIMALS, referenceIssue, settle,
+  type Method, type Tender,
 } from "@cruzventa/core";
 import { StoreError, type OpenSale, type SaleDetail } from "@cruzventa/db";
-import { Modal, Segments, TextField } from "../components.tsx";
+import { Icon, Modal, Segments, TextField } from "../components.tsx";
 import { useApp } from "../context.tsx";
-import { useSaving } from "../form.ts";
+import { issueKey, useSaving } from "../form.ts";
+import { TicketDialog } from "./TicketDialog.tsx";
 
-/** Takes the cash and finishes the sale. Every sale is paid in full. */
+/** Takes the money and finishes the sale. Every sale is paid in full, in one or several ways. */
 export function Pay({ sale, total, onClose, onNext, onChanged }: {
   sale: OpenSale; total: number; onClose(): void;
   /** The sale is saved and the person is ready for the next one. */
@@ -18,33 +20,65 @@ export function Pay({ sale, total, onClose, onNext, onChanged }: {
   const { store, business, t, notify } = useApp();
   const { saving, run } = useSaving();
   const { baseCurrency, secondCurrency, numberFormat: format } = business;
+  /** What was already given, when it is paid in several ways. */
+  const [parts, setParts] = useState<Tender[]>([]);
+  const [method, setMethod] = useState<Method>("cash");
   const [currency, setCurrency] = useState(baseCurrency);
   const [changeCurrency, setChangeCurrency] = useState(baseCurrency);
   const [text, setText] = useState("");
-  const [short, setShort] = useState(false);
+  const [reference, setReference] = useState("");
+  const [checked, setChecked] = useState(false);
   const [done, setDone] = useState<SaleDetail | null>(null);
+  const [ticket, setTicket] = useState(false);
   const doneAt = useRef(0);
 
   const money = (amount: number, code: string) => formatMoney(amount, code, format, code === baseCurrency ? secondCurrency : baseCurrency);
-  const name = (code: string) => t(`currency_${code}` as "currency_USD");
   const { decimals, bills } = getCurrency(currency);
-  const due = cashDue(total, business.cashRounding);
+  const isCash = method === "cash";
+  const due = isCash && !parts.length ? cashDue(total, business.cashRounding) : total;
   const inSecond = dueInSecond(due, business);
-  const exact = currency === baseCurrency ? due : inSecond;
-  const received = text.trim() ? parseMoney(text, decimals, format) : 0;
-  const cash = received === null ? null : settleCash(total, business, { currency, received, changeCurrency });
+  /** What would finish the sale in the way chosen now. */
+  const exact = leftToPay(total, business, parts, method, currency);
+  const amount = text.trim() ? parseMoney(text, decimals, format) : 0;
+  const current: Tender = { method, currency, amount: amount ?? 0, reference };
+  const tenders = amount || !parts.length ? [...parts, current] : parts;
+  const isOver = !isCash && amount !== null && exact !== null && amount > exact;
+  const issue = isCash ? undefined : referenceIssue(method, reference);
+  const paid = amount === null || isOver || issue || (!isCash && !amount) ? null : settle(total, business, { tenders, changeCurrency });
+  const missing = amount !== null && exact !== null && !isOver ? (paid?.missing === 0 ? 0 : Math.max(0, exact - amount)) : 0;
+  const hasCash = tenders.some((one) => one.method === "cash");
 
-  const write = (amount: number) => { setText(amount ? formatScaled(amount, decimals, format) : ""); setShort(false); };
-  const currencies = [baseCurrency, ...(secondCurrency ? [secondCurrency] : [])].map((value) => ({ value, label: name(value) }));
+  const write = (value: number) => { setText(value ? formatScaled(value, decimals, format) : ""); setChecked(false); };
+  const currencies = [baseCurrency, ...(secondCurrency ? [secondCurrency] : [])].map((value) => ({ value, label: t(`currency_${value}` as "currency_USD") }));
+  /** A card is nearly always for all that is left, so it comes already written. */
+  function choose(nextMethod: Method, nextCurrency: string, given = parts) {
+    const left = nextMethod === "cash" ? 0 : leftToPay(total, business, given, nextMethod, nextCurrency) ?? 0;
+    setMethod(nextMethod);
+    setCurrency(nextCurrency);
+    setText(left ? formatScaled(left, getCurrency(nextCurrency).decimals, format) : "");
+    setReference("");
+    setChecked(false);
+  }
+  function addPart() {
+    const same = isCash ? parts.find((one) => one.method === "cash" && one.currency === currency) : undefined;
+    const next = same ? parts.map((one) => (one === same ? { ...one, amount: one.amount + current.amount } : one)) : [...parts, current];
+    setParts(next);
+    choose("cash", baseCurrency, next);
+  }
+  function removePart(part: Tender) {
+    const next = parts.filter((one) => one !== part);
+    setParts(next);
+    choose(method, currency, next);
+  }
 
   function finish(event: FormEvent) {
     event.preventDefault();
-    if (!cash || received === null || cash.missing > 0) return setShort(true);
+    if (!paid || paid.missing > 0) return setChecked(true);
     void run(async () => {
       try {
         // Saved again so that what is charged is exactly what is on screen.
         await store.sales.saveOpen(sale);
-        const finished = await store.sales.complete(sale.id, { currency, received, changeCurrency }, total);
+        const finished = await store.sales.complete(sale.id, { tenders, changeCurrency }, total);
         doneAt.current = performance.now();
         setDone(finished);
       } catch (error) {
@@ -61,23 +95,31 @@ export function Pay({ sale, total, onClose, onNext, onChanged }: {
 
   if (done) {
     const change = done.payments.find((payment) => payment.kind === "change");
-    const paid = done.payments.find((payment) => payment.kind === "received")!;
+    const received = done.payments.filter((payment) => payment.kind === "received");
+    const paidText = received.map((one) => `${money(one.amount, one.currency)}${one.method === "cash" ? "" : ` (${t(`method_${one.method}`)})`}`).join(" + ");
     // A double tap on "finish" must not hide the change before anyone reads it.
     const next = () => { if (performance.now() - doneAt.current > 700) onNext(done.id); };
     return (
       <Modal key="done" title={t("sale_done")} wide onClose={next}>
-        <div className="amount-box change-box">
-          <span>{t("change")}</span>
-          <b>{money(change?.amount ?? 0, change?.currency ?? baseCurrency)}</b>
-        </div>
-        <p className="muted">{t("sale_done_detail", { number: done.number, total: money(done.total, done.baseCurrency), paid: money(paid.amount, paid.currency) })}</p>
+        {received.some((one) => one.method === "cash") && (
+          <div className="amount-box change-box">
+            <span>{t("change")}</span>
+            <b>{money(change?.amount ?? 0, change?.currency ?? baseCurrency)}</b>
+          </div>
+        )}
+        <p className="muted">{t("sale_done_detail", { number: done.number, total: money(done.total, done.baseCurrency), paid: paidText })}</p>
+        <button type="button" className="button" onClick={() => setTicket(true)}>{t("ticket_see")}</button>
         <button type="button" className="button primary large" onClick={next}>{t("sale_next")}</button>
+        {ticket && <TicketDialog sale={done} onClose={() => setTicket(false)} />}
       </Modal>
     );
   }
 
-  const invalid = received === null || !cash;
-  const missing = !invalid && cash.missing > 0;
+  const invalid = amount === null || exact === null || (isCash && !paid);
+  const example = formatScaled(12.5 * 10 ** decimals, decimals, format);
+  const canAdd = missing > 0 && Boolean(amount) && !issue && parts.length < MAX_TENDERS - 1;
+  const problem = (invalid && t("issue_received", { example })) || (isOver && t("pay_too_much", { amount: money(exact!, currency) }))
+    || (checked && (missing > 0 || !paid) && t(amount ? "pay_short_add" : "pay_short"));
   return (
     <Modal key="pay" title={t("charge")} wide onClose={() => { if (!saving) onClose(); }}>
       <form className="stack" onSubmit={finish} noValidate>
@@ -90,24 +132,50 @@ export function Pay({ sale, total, onClose, onNext, onChanged }: {
           )}
           {due !== total && <span className="muted">{t("pay_rounded", { total: money(total, baseCurrency) })}</span>}
         </div>
-        {secondCurrency && <Segments label={t("pay_in")} value={currency} options={currencies} onPick={(code) => { setCurrency(code); setText(""); setShort(false); }} />}
-        <div className="bills">
-          {bills.map((bill) => (
-            <button key={bill} type="button" className="button" aria-label={t("bill_add", { amount: money(bill * 10 ** decimals, currency) })}
-              onClick={() => write(Math.min(MAX_MINOR, (received ?? 0) + bill * 10 ** decimals))}>{formatScaled(bill, 0, format)}</button>
-          ))}
-          {exact !== null && <button type="button" className="button" onClick={() => write(exact)}>{t("pay_exact")}</button>}
-        </div>
+        {parts.length > 0 && (
+          <div>
+            {parts.map((part, n) => {
+              const name = `${t(`method_${part.method}`)} ${money(part.amount, part.currency)}`;
+              return (
+                <div className="list-row" key={n}>
+                  <span>{t(`method_${part.method}`)}{part.reference && <small className="muted"> · {part.reference}</small>}</span>
+                  <b>{money(part.amount, part.currency)}</b>
+                  <button type="button" className="button icon-only" aria-label={t("pay_remove", { name })} onClick={() => removePart(part)}><Icon name="close" /></button>
+                </div>
+              );
+            })}
+            {exact !== null && <p className="pay-left"><b>{t("pay_left", { amount: money(exact, currency) })}</b></p>}
+          </div>
+        )}
+        {total > 0 && <Segments label={t("pay_with")} value={method} options={METHODS.map((value) => ({ value, label: t(`method_${value}`) }))} onPick={(value) => choose(value, isCash ? currency : baseCurrency)} />}
+        {secondCurrency && <Segments label={t("pay_in")} value={currency} options={currencies} onPick={(code) => choose(method, code)} />}
+        {isCash && (
+          <div className="bills">
+            {bills.map((bill) => (
+              <button key={bill} type="button" className="button" aria-label={t("bill_add", { amount: money(bill * 10 ** decimals, currency) })}
+                onClick={() => write(Math.min(MAX_MINOR, (amount ?? 0) + bill * 10 ** decimals))}>{formatScaled(bill, 0, format)}</button>
+            ))}
+            {exact !== null && <button type="button" className="button" onClick={() => write(exact)}>{t("pay_exact")}</button>}
+          </div>
+        )}
         <div className="pay-amounts">
-          <TextField label={t("received")} aside={getCurrency(currency).code} className="input received" inputMode="decimal" value={text} onText={(value) => { setText(value); setShort(false); }}
-            error={(invalid && t("issue_received", { example: formatScaled(12.5 * 10 ** decimals, decimals, format) })) || (short && missing && t("pay_short"))} />
+          <TextField label={t(isCash ? "received" : "amount")} aside={getCurrency(currency).code} className="input received" inputMode="decimal" value={text} onText={(value) => { setText(value); setChecked(false); }} error={problem} />
           <button type="button" className="button" onClick={() => write(0)}>{t("pay_clear")}</button>
         </div>
-        {secondCurrency && <Segments label={t("change_in")} value={changeCurrency} options={currencies} onPick={setChangeCurrency} />}
-        <div className={missing ? "amount-box" : "amount-box change-box"} aria-live="polite">
-          <span>{t(missing ? "missing" : "change")}</span>
-          <b>{invalid ? "—" : missing ? money(cash.missing, currency) : money(cash.change, changeCurrency)}</b>
-        </div>
+        {!isCash && (
+          <>
+            <TextField label={t("pay_reference")} aside={t("optional")} maxLength={60} value={reference} onText={setReference} note={t("pay_reference_hint")} error={issue && t(issueKey(issue))} />
+            <p className="field-note">{t("pay_other_hint")}</p>
+          </>
+        )}
+        {secondCurrency && hasCash && <Segments label={t("change_in")} value={changeCurrency} options={currencies} onPick={setChangeCurrency} />}
+        {(hasCash || missing > 0) && (
+          <div className={missing > 0 ? "amount-box" : "amount-box change-box"} aria-live="polite">
+            <span>{t(missing > 0 ? "missing" : "change")}</span>
+            <b>{invalid || isOver ? "—" : missing > 0 ? money(missing, currency) : money(paid?.change ?? 0, changeCurrency)}</b>
+          </div>
+        )}
+        {canAdd && <button type="button" className="button" onClick={addPart}><Icon name="plus" />{t("pay_add")}</button>}
         <div className="actions pay-actions">
           <button type="button" className="button" onClick={onClose}>{t("back")}</button>
           <button className="button primary large" aria-disabled={saving}>{t(saving ? "saving" : "sale_finish")}</button>

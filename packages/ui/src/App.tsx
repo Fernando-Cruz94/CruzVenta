@@ -1,15 +1,18 @@
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { isShiftForgotten, type Business } from "@cruzventa/core";
+import { Activity, Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { isShiftForgotten, type Action, type Business, type User } from "@cruzventa/core";
 import { BACKUP_AT, SchemaError, Store, type Shift } from "@cruzventa/db";
 import { Icon, Modal } from "./components.tsx";
-import { AppProvider, goBack, type AppState, type Question, type Screen, type Theme } from "./context.tsx";
+import { AppProvider, goBack, STILL_HERE, type AppState, type Question, type Screen, type Theme } from "./context.tsx";
 import { isLanguage, translator, type Language, type MessageKey, type Translate } from "./i18n/index.ts";
 import type { Platform } from "./platform.ts";
 import { BusinessForm } from "./screens/BusinessForm.tsx";
 import { Restore } from "./screens/Backup.tsx";
 import { Cash } from "./screens/Cash.tsx";
+import { Home } from "./screens/Home.tsx";
 import { Inventory } from "./screens/Inventory.tsx";
+import { ApprovalDialog, LockScreen } from "./screens/Pin.tsx";
 import { Products } from "./screens/Products.tsx";
+import { Reports } from "./screens/Reports.tsx";
 import { Sales } from "./screens/Sales.tsx";
 import { Sell } from "./screens/Sell.tsx";
 import { Settings } from "./screens/Settings.tsx";
@@ -58,11 +61,12 @@ export function App({ platform }: { platform: Platform }) {
 /** Draws a message over any open dialog, not behind it. */
 const showAbove = (element: HTMLElement | null) => element?.showPopover();
 
-const SCREENS: Array<{ id: Screen; label: MessageKey }> = [
-  { id: "sell", label: "nav_sell" }, { id: "products", label: "nav_products" }, { id: "stock", label: "nav_stock" }, { id: "cash", label: "nav_cash" },
+/** Reports are opened from the start screen, so the menu fits on small screens. */
+const SCREENS: Array<{ id: Exclude<Screen, "reports">; label: MessageKey }> = [
+  { id: "sell", label: "nav_sell" }, { id: "home", label: "nav_home" }, { id: "products", label: "nav_products" }, { id: "stock", label: "nav_stock" }, { id: "cash", label: "nav_cash" },
   { id: "sales", label: "nav_sales" }, { id: "settings", label: "nav_settings" },
 ];
-const VIEWS: Record<Screen, () => ReactNode> = { sell: Sell, products: Products, stock: Inventory, cash: Cash, sales: Sales, settings: Settings };
+const VIEWS: Record<Screen, () => ReactNode> = { home: Home, reports: Reports, sell: Sell, products: Products, stock: Inventory, cash: Cash, sales: Sales, settings: Settings };
 
 function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
   const { store } = loaded;
@@ -75,6 +79,11 @@ function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
   const [toast, setToast] = useState<{ key: MessageKey; isError: boolean; id: number } | null>(null);
   const [question, setQuestion] = useState<(Question & { answer(yes: boolean): void }) | null>(null);
   const [setupSaving, setSetupSaving] = useState(false);
+  const [access, setAccess] = useState({ on: store.access.enabled, user: store.access.user, minutes: store.access.lockMinutes });
+  /** The work on screen belongs to one person. It waits, hidden, until that person comes back. */
+  const [session, setSession] = useState<{ owner: string | null; key: number }>({ owner: null, key: 0 });
+  const [approval, setApproval] = useState<{ action: Action; answer(allowed: boolean): void } | null>(null);
+  const locked = access.on && !access.user;
   const dirty = useRef(new Set<string>());
   const t = useMemo(() => translator(language), [language]);
 
@@ -113,7 +122,57 @@ function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
     store.setPreference(key, value).catch((error: unknown) => { console.error(error); notify("error_save", true); });
   }, [store, notify]);
 
-  const go = useCallback(async (next: Screen) => { if (await confirmLeave()) setScreen(next); }, [confirmLeave]);
+  const go = useCallback(async (next: Screen) => {
+    if (!(await confirmLeave())) return;
+    store.access.forget();
+    setScreen(next);
+  }, [confirmLeave, store]);
+
+  const refreshAccess = useCallback(() => {
+    const { enabled, user, lockMinutes } = store.access;
+    setAccess({ on: enabled, user, minutes: lockMinutes });
+    if (user) setSession((old) => ({ ...old, owner: user.id }));
+  }, [store]);
+  const pending = useRef<Array<() => void>>([]);
+  pending.current = [...(question ? [() => question.answer(false)] : []), ...(approval ? [() => approval.answer(false)] : [])];
+  const lock = useCallback(() => {
+    for (const refuse of pending.current) refuse();
+    store.access.leave();
+    refreshAccess();
+  }, [store, refreshAccess]);
+  function enter(user: User) {
+    if (session.owner !== user.id) {
+      setSession({ owner: user.id, key: session.key + 1 });
+      setScreen("sell");
+    }
+    setToast(null);
+    refreshAccess();
+  }
+  const allow = useCallback((action: Action) => {
+    if (store.access.can(action)) return Promise.resolve(true);
+    store.access.forget(action);
+    return new Promise<boolean>((resolve) => {
+      setApproval({ action, answer: (allowed) => { setApproval(null); resolve(allowed); } });
+    });
+  }, [store]);
+
+  const { on: pinOn, user, minutes } = access;
+  useEffect(() => {
+    if (!user || !minutes) return;
+    let last = Date.now();
+    const check = () => { if (Date.now() - last >= minutes * 60_000) lock(); };
+    // Coming back after a long time must lock before that same touch counts.
+    const used = () => { check(); last = Date.now(); };
+    const events = ["pointerdown", "keydown", "wheel", STILL_HERE];
+    for (const name of events) window.addEventListener(name, used, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", check);
+    const timer = setInterval(check, 5000);
+    return () => {
+      for (const name of events) window.removeEventListener(name, used, { capture: true });
+      document.removeEventListener("visibilitychange", check);
+      clearInterval(timer);
+    };
+  }, [user, minutes, lock]);
 
   const backUp = useCallback(async (reason: "daily" | "shift") => {
     try {
@@ -169,15 +228,17 @@ function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
           </div>
         </Modal>
       )}
+      {approval && <ApprovalDialog key={approval.action} store={store} t={t} action={approval.action} onDone={approval.answer} />}
     </>
   );
 
   // Kept stable, so a message on screen does not redraw long lists.
   const app = useMemo<AppState | null>(() => business && {
-    store, platform, business, setBusiness, shift, setShift, shiftForgotten, backUp, go: (next) => void go(next), t, notify, ask, setDirty, confirmLeave, language, theme,
+    store, platform, business, setBusiness, shift, setShift, shiftForgotten, backUp,
+    pinOn, user, refreshAccess, lock, can: (action) => store.access.can(action), allow, go: (next) => void go(next), t, notify, ask, setDirty, confirmLeave, language, theme,
     setLanguage: (value) => { setLanguage(value); remember("language", value); },
     setTheme: (value) => { setTheme(value); remember("theme", value); },
-  }, [store, platform, business, shift, shiftForgotten, backUp, go, t, notify, ask, setDirty, confirmLeave, language, theme, remember]);
+  }, [store, platform, business, shift, shiftForgotten, backUp, pinOn, user, refreshAccess, lock, allow, go, t, notify, ask, setDirty, confirmLeave, language, theme, remember]);
 
   if (!app) {
     const run = async (action: () => Promise<void>) => {
@@ -205,21 +266,33 @@ function Ready({ platform, loaded }: { platform: Platform; loaded: Loaded }) {
   const View = VIEWS[screen];
   return (
     <AppProvider value={app}>
-      <div className="shell">
+      {(!locked || session.owner !== null) && (
+      <Activity key={session.key} mode={locked ? "hidden" : "visible"}>
+      <div className={pinOn ? "shell people" : "shell"}>
+        {pinOn && <WhoButton strip name={user?.name} label={t("user_switch")} onPick={lock} />}
         <nav className="nav" aria-label={t("nav_main")}>
           <span className="nav-brand">{t("app_name")}</span>
           {SCREENS.map(({ id, label }) => (
-            <button key={id} type="button" aria-current={screen === id ? "page" : undefined} onClick={() => { if (id !== screen) void go(id); }}><Icon name={id} />{t(label)}</button>
+            <button key={id} type="button" aria-current={(screen === "reports" ? "home" : screen) === id ? "page" : undefined} onClick={() => { if (id !== screen) void go(id); }}><Icon name={id} />{t(label)}</button>
           ))}
+          {pinOn && <WhoButton name={user?.name} label={t("user_switch")} onPick={lock} />}
         </nav>
         <main className="main">
           <CrashGuard key={screen} t={t}><View /></CrashGuard>
         </main>
       </div>
+      </Activity>
+      )}
+      {locked && <LockScreen store={store} t={t} businessName={app.business.name} last={session.owner} onEnter={enter} />}
       {messages}
     </AppProvider>
   );
 }
+
+/** Beside the menu on wide screens and over the page on phones: only one of the two is seen. */
+const WhoButton = ({ strip, name, label, onPick }: { strip?: boolean; name: string | undefined; label: string; onPick(): void }) => (
+  <button type="button" className={strip ? "who strip" : "who"} title={label} aria-label={`${label}: ${name ?? ""}`} onClick={onPick}><Icon name="user" /><span>{name}</span></button>
+);
 
 class CrashGuard extends Component<{ t: Translate; children: ReactNode }, { failed: boolean }> {
   override state = { failed: false };

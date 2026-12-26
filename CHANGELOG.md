@@ -11,6 +11,18 @@
 - Guided stock count, of the whole shop or one category, that can be paused while the shop keeps selling.
 - The camera reads bar codes offline when selling, adding products, receiving goods and counting.
 - An unknown code opens a new product with the code already filled in.
+- Optional PIN: an owner and cashiers, each with a name and what they can do. Without it everything works as before.
+- An owner can allow one action on the spot by writing the PIN, and the log says who allowed it.
+- Switching person keeps the open sales. The program locks by itself after a time without use.
+- A recovery code, written on paper, for an owner who forgets the PIN. Wrong attempts make everyone wait.
+- Discount on a sale, as money or as a percentage.
+- Cancelling a sale and returning part of it, with a reason. The money leaves the drawer, the products go back to the stock, and damaged ones are noted as waste.
+- Card and transfer payments, noted with an optional reference, and sales paid in several ways and currencies at once. The program never charges cards or keeps their numbers.
+- Refunds to the card or account that paid, with the rest in cash. The cash count shows cards and transfers apart.
+- Ticket on screen for every sale, to share from Android, copy as an image on Windows, or save as a PDF. It says that it is not a tax invoice.
+- Start screen with the sales and profit of the day and what is running out.
+- Reports by day, product, category, payment method and cashier between any dates, with a warning when a cost is missing.
+- Activity log: who sold, cancelled, changed a price, moved stock or counted the drawer. It cannot be erased.
 
 ## 0.0.1
 

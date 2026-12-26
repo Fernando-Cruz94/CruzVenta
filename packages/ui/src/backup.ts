@@ -14,10 +14,13 @@ export function useDates() {
 
 const two = (value: number) => String(value).padStart(2, "0");
 
+/** Only what every disk accepts in a name. */
+export const fileText = (text: string) => text.replace(/[^\p{L}\p{N} -]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+
 /** A name that says whose data it is and from when, with only what every disk accepts. */
 export function copyName(app: Pick<AppState, "business" | "t">, now: Date): string {
   const date = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}${two(now.getMinutes())}`;
-  const business = app.business.name.replace(/[^\p{L}\p{N} -]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+  const business = fileText(app.business.name);
   return `${app.t("backup_file", { business, date }).replace(/\s+/g, " ")}.cruzventa`;
 }
 

@@ -14,6 +14,34 @@ Toda venta se paga completa. Si falta dinero, CruzVenta te dice cuánto y no la 
 
 En una pantalla pequeña, la venta se abre con el botón **Ver venta**.
 
+## Cobrar con tarjeta o transferencia
+
+1. Cobra en tu terminal, o revisa en tu banco que el dinero llegó.
+2. En CruzVenta, toca **Cobrar** y elige **Tarjeta** o **Transferencia**. La cantidad ya viene escrita.
+3. Si quieres, escribe la **referencia**: el número del comprobante. Sirve si después hay un reclamo.
+4. Toca **Terminar venta**.
+
+CruzVenta no se conecta a tu terminal ni a tu banco: solo anota cómo te pagaron. Nunca escribas el número de la tarjeta del cliente.
+
+## Cobrar de varias formas
+
+Por ejemplo, una parte en dólares, otra en córdobas y el resto con tarjeta:
+
+1. Elige la primera forma de pago y escribe la cantidad.
+2. Toca **Agregar otro pago**. Verás cuánto queda por pagar.
+3. Repite con cada pago. Con el último, toca **Terminar venta**.
+
+Si te equivocas, quita un pago con la **✕**. El cambio sale solo del efectivo. Con tarjeta o transferencia no puedes cobrar de más.
+
+## El ticket
+
+Al terminar la venta, toca **Ver ticket**. También lo encuentras después en **Ventas**, dentro de cada venta.
+
+- **En la tablet o el teléfono:** **Compartir imagen** o **Compartir PDF** abre tus aplicaciones, como WhatsApp. Tú eliges a quién enviarlo.
+- **En Windows:** toca **Copiar imagen** y pégala en el chat con **Ctrl + V**. También puedes guardarlo como PDF o imagen y adjuntarlo.
+
+El teléfono, la dirección y el mensaje del final se escriben en **Ajustes**. El ticket no es una factura fiscal, y lo dice al final.
+
 ## Encontrar un producto
 
 Escribe parte del nombre o el código, o toca una categoría. Si escribes el código completo y presionas **Enter**, el producto se agrega solo.
@@ -27,6 +55,14 @@ Si un producto tiene presentaciones, al tocarlo eliges cuál vendes. Si lees el 
 En los productos por peso o medida, toca el número de la venta para escribir la cantidad, como 0.75.
 
 Si vendes más de lo que hay anotado, aparece **En inventario** en rojo. Puedes terminar la venta.
+
+## Hacer un descuento
+
+1. Con los productos ya en la venta, toca **Descuento**.
+2. Elige **Porcentaje** o **Dinero** y escribe cuánto. Debajo ves el total que queda.
+3. Toca **Aplicar**. Para quitarlo, toca la **✕** junto al descuento.
+
+Vale solo para esa venta. Si un cajero lo pide, hace falta el PIN del dueño. En ese caso, si la venta cambia después, el descuento se quita y hay que pedirlo otra vez.
 
 ## Cobrar algo que no está en tus productos
 
@@ -45,17 +81,42 @@ Al cobrar, elige en **Paga en** la moneda que te dan y en **Cambio en** la moned
 
 Cada venta guarda el tipo de cambio de ese momento. Si después lo cambias en Ajustes, las ventas anteriores quedan igual.
 
-Por ahora, cada venta se paga en una sola moneda.
+Si te pagan una parte en cada moneda, usa **Agregar otro pago**.
 
 ## Redondeo del efectivo
 
-Si no manejas monedas pequeñas, entra a **Ajustes** y elige un **Redondeo del efectivo**. Con C$ 0.50, un total de C$ 27.25 se cobra como C$ 27.50. La diferencia queda anotada en la venta.
+Si no manejas monedas pequeñas, entra a **Ajustes** y elige un **Redondeo del efectivo**. Con C$ 0.50, un total de C$ 27.25 se cobra como C$ 27.50. La diferencia queda anotada en la venta. Lo que se paga con tarjeta o transferencia no se redondea.
 
 ## Ver las ventas terminadas
 
 En **Ventas** están todas, de la más nueva a la más antigua. Toca una para ver sus productos, lo recibido y el cambio.
 
-Una venta terminada no se puede cambiar ni borrar. Las cancelaciones y devoluciones llegarán en otra versión.
+Una venta terminada no se puede cambiar ni borrar, pero sí cancelar o devolver.
+
+## Cancelar una venta
+
+Úsalo si se cobró mal. Hace falta un turno abierto.
+
+1. En **Ventas**, toca la venta y luego **Cancelar venta**.
+2. Elige el motivo y cómo devuelves el dinero.
+3. Entrega la cantidad que aparece y confirma.
+
+El efectivo sale de la caja y los productos regresan al inventario. La venta sigue en la lista, marcada como **Cancelada**. Esto no se puede deshacer.
+
+## Devolver a la tarjeta o por transferencia
+
+Si el cliente pagó así, CruzVenta propone devolverlo de la misma forma, hasta lo que pagó con ella. El resto se entrega en efectivo. Haz tú la devolución en la terminal o en el banco: CruzVenta solo la anota. También puedes elegir **Efectivo** y entregar todo de la caja.
+
+## Devolver una parte
+
+1. En **Ventas**, toca la venta y luego **Devolver productos**.
+2. Escribe cuánto devuelve de cada producto.
+3. Si algo llegó dañado, marca **Llegó dañado**. Se anota como merma y no vuelve al estante.
+4. Entrega la cantidad que aparece y toca **Terminar devolución**.
+
+Puedes devolver en varias veces, pero nunca más de lo que se vendió. Si la venta tuvo descuento, se devuelve lo que el cliente pagó. Los dólares se calculan con el tipo de cambio de aquella venta.
+
+La devolución cuenta en el turno abierto hoy, aunque la venta sea de otro día. Si el dinero no alcanza en la caja, anota antes una **Entrada**.
 
 ## Si algo falla al cobrar
 

@@ -31,7 +31,8 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
   onCategory(): Promise<void>;
   onStock(): void;
 }) {
-  const { store, platform, business, t, notify, ask, confirmLeave } = useApp();
+  const { store, platform, business, t, notify, ask, confirmLeave, can } = useApp();
+  const showsCost = can("costs");
   const { saving, run } = useSaving();
   const quantity = useQuantity();
   const stockText = useStockText();
@@ -62,7 +63,8 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
   const [presentation, setPresentation] = useState<{ value: PresentationInput | null } | null>(null);
   useEffect(() => {
     if (!product?.presentationCount) return;
-    store.presentations(product.id).then(setPresentations, (error: unknown) => { console.error(error); notify("presentations_failed", true); });
+    // Only the first time: after a lock, what was changed here must stay.
+    store.presentations(product.id).then((found) => setPresentations((now) => now ?? found), (error: unknown) => { console.error(error); notify("presentations_failed", true); });
   }, [store, product, notify]);
   const [photo, setPhoto] = useState<PhotoChange>(undefined);
   const [dirty, setDirty] = useState(newCode !== "");
@@ -154,10 +156,10 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
           </div>
           <TextField label={t("product_name")} maxLength={80} autoFocus={!product} value={draft.name} error={problem("name")} onText={(name) => change({ name })} />
           <div className="pair">
-            <TextField label={t("product_cost")} aside={t("optional")} inputMode="decimal" value={draft.cost} error={problem("cost")} onBlur={() => tidy("cost")} onText={(text) => change({ cost: text })} />
+            {showsCost && <TextField label={t("product_cost")} aside={t("optional")} inputMode="decimal" value={draft.cost} error={problem("cost")} onBlur={() => tidy("cost")} onText={(text) => change({ cost: text })} />}
             <TextField label={t(taxRate && !included ? "product_price_before_tax" : "product_price")} inputMode="decimal" value={draft.price} error={problem("price")} onBlur={() => tidy("price")} onText={(text) => change({ price: text })} />
           </div>
-          <Earnings cost={cost} price={price} taxRate={taxRate} included={included} money={money} />
+          {showsCost && <Earnings cost={cost} price={price} taxRate={taxRate} included={included} money={money} />}
           <div className="field">
             <span className="field-label">{t("photo")}</span>
             <ProductPhoto size="big" product={product} override={photo} color={category?.color} name={draft.name} />
@@ -221,7 +223,7 @@ export function ProductForm({ product, code: newCode = "", categoryId, categorie
       </form>
       {showStock && current && <StockDialog product={current} onClose={() => setShowStock(false)} onChanged={(fresh) => { setCurrent(fresh); onStock(); }} />}
       {presentation && (
-        <PresentationDialog value={presentation.value} unit={draft.unit} cost={cost ?? 0} taxRate={taxRate} onClose={() => setPresentation(null)}
+        <PresentationDialog value={presentation.value} unit={draft.unit} cost={showsCost ? cost ?? 0 : 0} taxRate={taxRate} onClose={() => setPresentation(null)}
           onSave={(value) => {
             const old = presentations ?? [];
             setPresentations(old.some((item) => item.id === value.id) ? old.map((item) => (item.id === value.id ? value : item)) : [...old, value]);

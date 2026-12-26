@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { inCash } from "@cruzventa/core";
 import type { PresentationInput, Product, ProductInput } from "@cruzventa/core";
 import { migrate, MIGRATIONS, Store, type SqlDriver } from "../src/index.ts";
 import { NodeSqliteDriver } from "../src/node.ts";
@@ -21,7 +22,7 @@ const stockOf = async (product: Product) => (await store.getProduct(product.id))
 async function sell(lines: Array<{ product: Product; quantity: number; presentationId?: string }>, total: number) {
   const id = uuid();
   await store.sales.saveOpen({ id, slot: 1, lines: lines.map(({ product, ...line }) => ({ id: uuid(), productId: product.id, name: "", price: 0, taxId: null, ...line })) });
-  return store.sales.complete(id, { currency: "NIO", received: total, changeCurrency: "NIO" }, total);
+  return store.sales.complete(id, inCash({ currency: "NIO", received: total, changeCurrency: "NIO" }), total);
 }
 /** Everything that must be true of the stock, at any moment. */
 async function checkStock(db: SqlDriver) {
@@ -166,7 +167,7 @@ describe("presentations", () => {
     await store.saveProduct(input({ presentations: [] }), beans.id);
     expect(await store.presentations(beans.id)).toEqual([]);
     expect((await store.sales.listOpen())[0]!.lines[0]).toMatchObject({ presentationName: "A", units: 24_000, price: 40_000 });
-    await store.sales.complete(open, { currency: "NIO", received: 40_000, changeCurrency: "NIO" }, 40_000);
+    await store.sales.complete(open, inCash({ currency: "NIO", received: 40_000, changeCurrency: "NIO" }), 40_000);
     expect((await store.sales.get(done.id))!.lines[0]!.presentationName).toBe("A");
     expect(await stockOf(beans)).toBe(52_000);
   });

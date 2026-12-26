@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         if (savedInstanceState == null) deleteCameraLeftovers();
         registerPlugin(BackupFilesPlugin.class);
+        registerPlugin(SharedFilesPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

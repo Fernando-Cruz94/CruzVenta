@@ -1,3 +1,4 @@
+import { inCash } from "@cruzventa/core";
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ const photo = `data:image/jpeg;base64,${"A".repeat(50_000)}`;
 const sell = async () => {
   const id = crypto.randomUUID();
   await store.sales.saveOpen({ id, slot: 1, lines: [{ id: crypto.randomUUID(), productId: null, name: "x", price: 100, taxId: null, quantity: 1000 }] });
-  return store.sales.complete(id, { currency: "NIO", received: 100, changeCurrency: "NIO" }, 100);
+  return store.sales.complete(id, inCash({ currency: "NIO", received: 100, changeCurrency: "NIO" }), 100);
 };
 const reopen = async () => { driver = new NodeSqliteDriver(path); store = await Store.open(driver); };
 const dump = async (db: NodeSqliteDriver) => {

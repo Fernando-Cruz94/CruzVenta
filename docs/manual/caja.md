@@ -38,9 +38,13 @@ Mientras cuentas, no se ve cuánto debería haber. Aparece al terminar, con el r
 
 Un corte terminado no se puede cambiar ni repetir. Si algo pasó en el turno, escríbelo en la **Nota** antes de terminar.
 
+## Tarjeta y transferencia
+
+Ese dinero no está en la caja, así que no lo cuentes. Al terminar el corte aparece aparte cuánto se cobró y se devolvió con cada forma. Compáralo con el cierre de tu terminal y con tu banco.
+
 ## Cortes anteriores
 
-Están en la misma pantalla. Toca uno para ver el dinero inicial, las ventas, las entradas, las salidas y la diferencia.
+Están en la misma pantalla. Toca uno para ver el dinero inicial, las ventas, las devoluciones, las entradas, las salidas y la diferencia. Si usas PIN, también quién abrió y quién hizo el corte.
 
 ## Si olvidaste cerrar un turno
 

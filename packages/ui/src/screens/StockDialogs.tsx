@@ -131,7 +131,7 @@ function MoveForm({ product, action, presentations, title, onClose, onSaved }: {
 
 export function useMoveName() {
   const { t } = useApp();
-  return ({ kind, reason, saleNumber }: StockMovement) => (kind === "sale" ? t("move_sale", { number: saleNumber ?? "" })
+  return ({ kind, reason, saleNumber }: StockMovement) => (kind === "sale" || kind === "refund" ? t(`move_${kind}`, { number: saleNumber ?? "" })
     : kind === "waste" && reason ? `${t("move_waste")} · ${t(`waste_${reason}`)}` : t(`move_${kind}` as MessageKey));
 }
 
@@ -139,7 +139,7 @@ const PAGE = 20;
 
 /** The stock of one product, what can be done with it and everything that moved it. */
 export function StockDialog({ product: initial, onClose, onChanged }: { product: Product; onClose(): void; onChanged(product: Product): void }) {
-  const { store, t, notify } = useApp();
+  const { store, t, notify, allow } = useApp();
   const { dateTime } = useDates();
   const quantity = useQuantity();
   const stockText = useStockText();
@@ -176,7 +176,7 @@ export function StockDialog({ product: initial, onClose, onChanged }: { product:
         )}
         <div className="cash-actions">
           {(product.stock === null ? ["set"] as const : ["received", "house", "waste", "set"] as const).map((one) => (
-            <button key={one} type="button" className={one === "received" ? "button primary" : "button"} onClick={() => setAction(one)}>{t(product.stock === null ? "stock_track" : TITLES[one])}</button>
+            <button key={one} type="button" className={one === "received" ? "button primary" : "button"} onClick={() => void allow("stock").then((yes) => { if (yes) setAction(one); })}>{t(product.stock === null ? "stock_track" : TITLES[one])}</button>
           ))}
         </div>
         {moves && (
@@ -185,7 +185,7 @@ export function StockDialog({ product: initial, onClose, onChanged }: { product:
             {!rows.length && <p className="muted">{t("stock_history_empty")}</p>}
             {rows.map((move) => (
               <div className="detail-row" key={move.id}>
-                <span>{moveName(move)}<br /><small className="muted">{[dateTime(move.createdAt), move.note].filter(Boolean).join(" · ")}</small></span>
+                <span>{moveName(move)}<br /><small className="muted">{[move.by, dateTime(move.createdAt), move.note].filter(Boolean).join(" · ")}</small></span>
                 <span className="differences"><b className={move.quantity < 0 ? "loss" : "good"}>{move.quantity > 0 && "+"}{quantity.show(move.quantity, move.unit)}</b>
                   {product.stock !== null && <small className="muted">{t("move_balance", { amount: quantity.show(move.after, move.unit) })}</small>}</span>
               </div>

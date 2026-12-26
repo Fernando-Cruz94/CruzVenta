@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon, Modal } from "../components.tsx";
-import { useApp } from "../context.tsx";
+import { STILL_HERE, useApp } from "../context.tsx";
 import type { MessageKey } from "../i18n/index.ts";
 
 const MAX_SIDE = 1280;
@@ -106,6 +106,7 @@ function Scanner({ onCode, onClose }: { onCode: OnCode; onClose(): void }) {
           // Two equal readings in a row, so a blurred picture never becomes another product.
           else if (code && code === candidate) {
             beep(sound);
+            window.dispatchEvent(new Event(STILL_HERE));
             const text = await latest.current.onCode(code).catch((error: unknown) => {
               console.error(error);
               return latest.current.trouble;

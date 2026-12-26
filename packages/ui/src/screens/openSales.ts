@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isSaleValid, saleAmounts, MAX_QUANTITY, QUANTITY_SCALE, stockQuantity, type Presentation, type Product, type Tax } from "@cruzventa/core";
+import { isDiscountValid, isSaleValid, saleAmounts, MAX_QUANTITY, QUANTITY_SCALE, stockQuantity, type Discount, type Presentation, type Product, type Tax } from "@cruzventa/core";
 import type { OpenLine, OpenSale } from "@cruzventa/db";
 import { useApp } from "../context.tsx";
 
 const newSale = (others: OpenSale[]): OpenSale => {
   let slot = 1;
   while (others.some((sale) => sale.slot === slot)) slot++;
-  return { id: crypto.randomUUID(), slot, lines: [] };
+  return { id: crypto.randomUUID(), slot, lines: [], discount: null };
 };
 
 /** How much of a product a sale takes out, in all its presentations. */
@@ -15,7 +15,7 @@ export const takenBy = (lines: readonly OpenLine[], productId: string): number =
 
 /** The open sales. Each change shows at once and is written to disk right after. */
 export function useOpenSales() {
-  const { store, business, notify } = useApp();
+  const { store, business, notify, can } = useApp();
   const [state, setState] = useState<{ sales: OpenSale[]; activeId: string } | null>(null);
   const [failed, setFailed] = useState(false);
   // Quick taps read the newest sales from here, not from the last drawing.
@@ -31,14 +31,17 @@ export function useOpenSales() {
   const load = useCallback(async () => {
     try {
       const [saved, activeId] = await Promise.all([store.sales.listOpen(), store.getPreference("active_sale")]);
-      const sales = saved.length ? saved : [newSale([])];
+      // A price that changed meanwhile ends the discount, which was for another total.
+      const stale = (sale: OpenSale) => sale.discount !== null && sale.discount.gross !== saleAmounts(sale.lines, business.pricesIncludeTax).total;
+      if (saved.some(stale)) notify("discount_removed");
+      const sales = saved.length ? saved.map((sale) => (stale(sale) ? { ...sale, discount: null } : sale)) : [newSale([])];
       put(sales, (sales.find((sale) => sale.id === activeId) ?? sales[0]!).id);
       setFailed(false);
     } catch (error) {
       console.error(error);
       setFailed(true);
     }
-  }, [store, put]);
+  }, [store, put, business.pricesIncludeTax, notify]);
   useEffect(() => void load(), [load]);
 
   const active = state?.sales.find((sale) => sale.id === state.activeId) ?? null;
@@ -47,8 +50,13 @@ export function useOpenSales() {
     const now = latest.current;
     const sale = now?.sales.find((s) => s.id === now.activeId);
     if (!now || !sale) return null;
-    const next = { ...sale, lines: edit(sale.lines) };
     const included = business.pricesIncludeTax;
+    const lines = edit(sale.lines);
+    // Whoever can give discounts keeps it while the sale grows. For the rest an owner approved it for one total only.
+    const gross = saleAmounts(lines, included).total;
+    const old = sale.discount;
+    const discount = old && old.gross === gross ? old : old && can("discount") && isDiscountValid(old, gross) ? { ...old, gross } : null;
+    const next = { ...sale, lines, discount };
     // Taking things out is always allowed, even from a sale that is too big.
     const grows = saleAmounts(next.lines, included).total > saleAmounts(sale.lines, included).total;
     if (grows && !isSaleValid(next.lines, included)) {
@@ -56,9 +64,19 @@ export function useOpenSales() {
       return null;
     }
     put(now.sales.map((s) => (s.id === next.id ? next : s)), next.id);
-    store.sales.saveOpen(next).catch((error: unknown) => { console.error(error); notify("error_save_open", true); });
+    if (old && !discount) notify("discount_removed");
+    // Both are sent now, one after the other, so quick taps keep their order.
+    Promise.all([store.sales.saveOpen(next), discount && discount !== old && store.sales.setDiscount(next.id, discount, gross)])
+      .catch((error: unknown) => { console.error(error); notify("error_save_open", true); });
     return next.lines;
-  }, [store, business.pricesIncludeTax, put, notify]);
+  }, [store, business.pricesIncludeTax, put, notify, can]);
+
+  /** Null takes it off. */
+  const setDiscount = useCallback(async (id: string, discount: Discount | null) => {
+    await (discount ? store.sales.setDiscount(id, discount, discount.gross) : store.sales.removeDiscount(id));
+    const now = latest.current;
+    if (now) put(now.sales.map((sale) => (sale.id === id ? { ...sale, discount } : sale)), now.activeId);
+  }, [store, put]);
 
   const addProduct = useCallback((product: Product, tax: Tax | undefined, presentation: Presentation | null) => change((lines) => {
     const isSame = (line: OpenLine) => line.productId === product.id && line.presentationId === (presentation?.id ?? null);
@@ -98,5 +116,5 @@ export function useOpenSales() {
     put(sales, sales[0]!.id);
   }, [put]);
 
-  return { sales: state?.sales ?? null, active, failed, load, addProduct, addFree, setQuantity, pick, start, drop };
+  return { sales: state?.sales ?? null, active, failed, load, addProduct, addFree, setQuantity, setDiscount, pick, start, drop };
 }

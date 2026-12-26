@@ -16,7 +16,7 @@ type Dialog =
 
 /** What came in, what went out without being sold, what is running out, and the counts. */
 export function Inventory() {
-  const { store, t } = useApp();
+  const { store, t, allow } = useApp();
   const { dateTime } = useDates();
   const quantity = useQuantity();
   const stockText = useStockText();
@@ -41,6 +41,8 @@ export function Inventory() {
   }, [store, limits]);
   useEffect(() => void load(), [load]);
 
+  const start = (next: () => void) => void allow("stock").then((yes) => { if (yes) next(); });
+
   async function moved(product: Product, action: Moving) {
     // Only what there is was written: what was used or wasted comes now. Goods that arrived are already in that number.
     const fresh = product.stock === null && action !== "received" ? await store.getProduct(product.id).catch(() => null) : null;
@@ -59,16 +61,16 @@ export function Inventory() {
       <div className="stack narrow">
         <h1 tabIndex={-1}>{t("nav_stock")}</h1>
         <section className="panel stack">
-          <button type="button" className="button primary large" onClick={() => setDialog({ kind: "pick", action: "received" })}>{t("stock_received")}</button>
+          <button type="button" className="button primary large" onClick={() => start(() => setDialog({ kind: "pick", action: "received" }))}>{t("stock_received")}</button>
           <div className="cash-actions">
-            <button type="button" className="button" onClick={() => setDialog({ kind: "pick", action: "house" })}>{t("stock_house")}</button>
-            <button type="button" className="button" onClick={() => setDialog({ kind: "pick", action: "waste" })}>{t("stock_waste")}</button>
-            {!data.count && <button type="button" className="button" onClick={() => setDialog({ kind: "count" })}>{t("count_start")}</button>}
+            <button type="button" className="button" onClick={() => start(() => setDialog({ kind: "pick", action: "house" }))}>{t("stock_house")}</button>
+            <button type="button" className="button" onClick={() => start(() => setDialog({ kind: "pick", action: "waste" }))}>{t("stock_waste")}</button>
+            {!data.count && <button type="button" className="button" onClick={() => start(() => setDialog({ kind: "count" }))}>{t("count_start")}</button>}
           </div>
           {data.count && (
             <div className="notice">
               <span>{t("count_going", { counted: data.count.counted, total: data.count.total })}</span>
-              <button type="button" className="button" onClick={() => setCounting(true)}>{t("count_continue")}</button>
+              <button type="button" className="button" onClick={() => start(() => setCounting(true))}>{t("count_continue")}</button>
             </div>
           )}
         </section>
@@ -94,7 +96,7 @@ export function Inventory() {
             <div className="panel">
               {data.moves.slice(0, limits.moves).map((move) => (
                 <div className="detail-row" key={move.id}>
-                  <span>{move.name}<br /><small className="muted">{[moveName(move), dateTime(move.createdAt), move.note].filter(Boolean).join(" · ")}</small></span>
+                  <span>{move.name}<br /><small className="muted">{[moveName(move), move.by, dateTime(move.createdAt), move.note].filter(Boolean).join(" · ")}</small></span>
                   <b className={move.quantity < 0 ? "loss" : "good"}>{move.quantity > 0 && "+"}{quantity.show(move.quantity, move.unit)}</b>
                 </div>
               ))}

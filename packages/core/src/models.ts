@@ -16,8 +16,11 @@ export interface BusinessInput {
   pricesIncludeTax: boolean;
   /** Smallest amount of the main currency used in cash. Zero turns rounding off. */
   cashRounding: Minor;
+  /** What the ticket says at the end. Left out, it stays as it was. */
+  ticketMessage?: string;
 }
 export interface Business extends BusinessInput {
+  ticketMessage: string;
   id: string;
   updatedAt: string;
 }
@@ -80,7 +83,8 @@ export type Issue =
   | "name_required" | "name_too_long" | "text_too_long" | "code_too_long"
   | "currency_required" | "currency_same" | "currency_prices_too_big" | "rate_invalid" | "tax_invalid"
   | "cost_invalid" | "price_invalid" | "price_required" | "rounding_invalid"
-  | "amount_required" | "note_required" | "stock_quantity" | "units_invalid" | "presentation_name_too_long" | "presentation_invalid" | "unit_invalid";
+  | "amount_required" | "note_required" | "stock_quantity" | "units_invalid" | "presentation_name_too_long" | "presentation_invalid" | "unit_invalid"
+  | "user_name_too_long" | "pin_invalid" | "discount_invalid" | "card_number";
 export type Issues<T> = Partial<Record<keyof T, Issue>>;
 
 const isAmount = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= MAX_MINOR;
@@ -111,6 +115,7 @@ export function checkBusiness(input: BusinessInput): Issues<BusinessInput> {
       second !== null && !(rate !== null && Number.isSafeInteger(rate) && rate > 0 && rate <= 1_000_000 * RATE_SCALE)
         ? "rate_invalid" : undefined,
     cashRounding: isAmount(input.cashRounding) ? undefined : "rounding_invalid",
+    ticketMessage: cleanText(input.ticketMessage ?? "").length > 200 ? "text_too_long" : undefined,
   });
 }
 

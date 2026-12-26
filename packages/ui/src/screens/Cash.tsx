@@ -12,7 +12,7 @@ const PAGE = 30;
 
 /** The drawer: the open shift, its movements and the counts already finished. */
 export function Cash() {
-  const { store, business, shift, t, notify } = useApp();
+  const { store, business, shift, t, notify, allow } = useApp();
   const { dateTime } = useDates();
   const [data, setData] = useState<{ movements: CashMovement[]; closed: ClosedShift[]; total: number } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -37,6 +37,7 @@ export function Cash() {
 
   const show = (id: string) => store.cash.report(id).then(
     (found) => found && setReport({ report: found, isNew: false }), (error: unknown) => { console.error(error); notify("error_load", true); });
+  const takeOut = (kind: "out" | "exchange") => void allow("cash_out").then((yes) => { if (yes) setDialog(kind); });
   const saved = () => { setDialog(null); void load(); };
 
   if (counting && shift) {
@@ -64,8 +65,8 @@ export function Cash() {
             </div>
             <div className="cash-actions">
               <button type="button" className="button" onClick={() => setDialog("in")}>{t("cash_in")}</button>
-              <button type="button" className="button" onClick={() => setDialog("out")}>{t("cash_out")}</button>
-              {business.secondCurrency && <button type="button" className="button" onClick={() => setDialog("exchange")}>{t("cash_exchange")}</button>}
+              <button type="button" className="button" onClick={() => takeOut("out")}>{t("cash_out")}</button>
+              {business.secondCurrency && <button type="button" className="button" onClick={() => takeOut("exchange")}>{t("cash_exchange")}</button>}
             </div>
             <button type="button" className="button primary large" onClick={() => setCounting(true)}>{t("cut_start")}</button>
             {data && (
@@ -120,7 +121,7 @@ function Movements({ list }: { list: CashMovement[] }) {
     <div className="detail-row" key={movement.id}>
       <span>
         {movement.kind === "opening" ? t("opening_amount") : t(reasonKey(movement.kind, movement.reason as MovementReason))}
-        {movement.kind !== "opening" && <><br /><small className="muted">{dateTime(movement.createdAt)}{movement.note && ` · ${movement.note}`}</small></>}
+        {movement.kind !== "opening" && <><br /><small className="muted">{[movement.by, dateTime(movement.createdAt), movement.note].filter(Boolean).join(" · ")}</small></>}
       </span>
       <span>{movement.kind === "out" ? "−" : movement.kind === "in" ? "+" : ""}{money.show(movement.amount, movement.currency)}</span>
     </div>
@@ -135,7 +136,7 @@ function Difference({ amount, currency }: { amount: number; currency: string }) 
 }
 
 function ShiftReport({ report }: { report: Report }) {
-  const { t } = useApp();
+  const { business, t } = useApp();
   const money = useMoney();
   const { dateTime } = useDates();
   const moved = report.movements.filter((movement) => movement.kind !== "opening");
@@ -143,12 +144,14 @@ function ShiftReport({ report }: { report: Report }) {
     <>
       <p className="muted">
         {t("shift_number", { number: report.number })} · {t("cut_period", { from: dateTime(report.openedAt), to: dateTime(report.closedAt) })} · {report.salesCount === 1 ? t("sales_count_one") : t("sales_count", { count: report.salesCount })}
+        {report.openedBy && <><br />{t("shift_opened_by", { name: report.openedBy })}</>}
+        {report.closedBy && <><br />{t("shift_closed_by", { name: report.closedBy })}</>}
       </p>
       <div className="report">
         {report.currencies.map((row) => (
           <section key={row.currency} aria-label={money.name(row.currency)}>
             <h3>{money.name(row.currency)}</h3>
-            {([["opening_amount", row.opening], ["cut_sales", row.sales], ["cut_in", row.in], ["cut_out", -row.out]] as const).map(([key, amount]) => (
+            {([["opening_amount", row.opening], ["cut_sales", row.sales], ...(row.refunds ? [["cut_refunds", -row.refunds] as const] : []), ["cut_in", row.in], ["cut_out", -row.out]] as const).map(([key, amount]) => (
               <div className="detail-row" key={key}><span>{t(key)}</span><span>{money.show(amount, row.currency)}</span></div>
             ))}
             <div className="detail-row total"><span>{t("cut_expected")}</span><span>{money.show(row.expected, row.currency)}</span></div>
@@ -157,11 +160,26 @@ function ShiftReport({ report }: { report: Report }) {
           </section>
         ))}
       </div>
+      {report.others.length > 0 && (
+        <section>
+          <h3>{t("cut_others")}</h3>
+          {report.others.map(({ method, currency, count, sales, refunds }) => {
+            const name = `${t(`method_${method}`)}${currency === business.baseCurrency ? "" : ` ${currency}`}`;
+            return (
+              <div key={method + currency}>
+                {count > 0 && <div className="detail-row"><span>{t("cut_other_count", { name, count })}</span><span>{money.show(sales, currency)}</span></div>}
+                {refunds > 0 && <div className="detail-row"><span>{t("cut_other_returned", { name })}</span><span>{money.show(-refunds, currency)}</span></div>}
+              </div>
+            );
+          })}
+          <p className="field-note">{t("cut_others_hint")}</p>
+        </section>
+      )}
       {moved.length > 0 && (
         <div>
           {moved.map((movement) => (
             <div className="detail-row" key={movement.id}>
-              <span>{t(reasonKey(movement.kind as "in" | "out", movement.reason as MovementReason))}{movement.note && <><br /><small className="muted">{movement.note}</small></>}</span>
+              <span>{t(reasonKey(movement.kind as "in" | "out", movement.reason as MovementReason))}{(movement.by || movement.note) && <><br /><small className="muted">{[movement.by, movement.note].filter(Boolean).join(" · ")}</small></>}</span>
               <span>{movement.kind === "out" ? "−" : "+"}{money.show(movement.amount, movement.currency)}</span>
             </div>
           ))}

@@ -94,6 +94,7 @@ export function BusinessForm({ store, t, business, confirmCurrency, saving, run,
           <div className="pair">
             <TextField label={t("business_phone")} aside={t("optional")} type="tel" maxLength={40} value={draft.phone} error={problem("phone")} onText={(phone) => change({ phone })} />
             <TextField label={t("business_address")} aside={t("optional")} maxLength={200} value={draft.address} error={problem("address")} onText={(address) => change({ address })} />
+            <TextField label={t("ticket_message")} aside={t("optional")} note={t("ticket_message_hint")} maxLength={200} value={draft.ticketMessage ?? ""} error={problem("ticketMessage")} onText={(ticketMessage) => change({ ticketMessage })} />
           </div>
         )}
       </section>

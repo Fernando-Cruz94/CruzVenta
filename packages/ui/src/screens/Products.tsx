@@ -12,7 +12,8 @@ import { ScanButton } from "./Scanner.tsx";
 import { useStockText } from "./StockDialogs.tsx";
 
 export function Products() {
-  const { store, business, t, notify, confirmLeave } = useApp();
+  const { store, business, t, notify, confirmLeave, can, allow } = useApp();
+  const showsCost = can("costs");
   const { text, categoryId, list, failed, load, scroller, end, search, pickCategory } = useProductList();
   const [categories, setCategories] = useState<Category[]>([]);
   const [taxes, setTaxes] = useState<Tax[]>([]);
@@ -30,8 +31,8 @@ export function Products() {
   openId.current = open?.product?.id;
   const show = useCallback(async (product: Product | null, code?: string) => {
     if (product && openId.current === product.id) return;
-    if (await confirmLeave()) setOpen({ product, code, key: crypto.randomUUID() });
-  }, [confirmLeave]);
+    if ((await confirmLeave()) && (await allow("products"))) setOpen({ product, code, key: crypto.randomUUID() });
+  }, [confirmLeave, allow]);
   /** Opens what has that code, or starts a new product with it. */
   async function scanned(code: string) {
     const found = await store.findByCode(code);
@@ -64,7 +65,7 @@ export function Products() {
           <ScanButton onCode={scanned} />
         </div>
         <CategoryBar categories={categories} value={categoryId} onPick={pickCategory}>
-          <button type="button" className="category manage" onClick={() => setManaging(true)}>{t("categories_manage")}</button>
+          <button type="button" className="category manage" onClick={() => void allow("products").then((yes) => { if (yes) setManaging(true); })}>{t("categories_manage")}</button>
         </CategoryBar>
         <div className="scroller" ref={scroller}>
           {failed && (
@@ -72,7 +73,7 @@ export function Products() {
           )}
           {!failed && list?.items.map((product) => (
             <ProductRow key={product.id} product={product} category={categoryById.get(product.categoryId ?? "")}
-              taxRate={taxRates.get(product.taxId ?? "") ?? 0} selected={open?.product?.id === product.id} onOpen={show} business={business} t={t} />
+              taxRate={taxRates.get(product.taxId ?? "") ?? 0} selected={open?.product?.id === product.id} showsCost={showsCost} onOpen={show} business={business} t={t} />
           ))}
           {!failed && list && !list.items.length && (
             list.any
@@ -95,13 +96,13 @@ export function Products() {
 }
 
 /** Drawn again only when its own product changes, so long lists stay fast. */
-const ProductRow = memo(function ProductRow({ product, category, taxRate, selected, onOpen, business, t }: {
-  product: Product; category: Category | undefined; taxRate: number; selected: boolean;
+const ProductRow = memo(function ProductRow({ product, category, taxRate, selected, showsCost, onOpen, business, t }: {
+  product: Product; category: Category | undefined; taxRate: number; selected: boolean; showsCost: boolean;
   onOpen(product: Product): Promise<void>; business: Business; t: Translate;
 }) {
   const money = (amount: number) => formatMoney(amount, business.baseCurrency, business.numberFormat, business.secondCurrency);
   const stockText = useStockText();
-  const profit = product.cost ? unitProfit(product.price, product.cost, taxRate, business.pricesIncludeTax).amount : null;
+  const profit = showsCost && product.cost ? unitProfit(product.price, product.cost, taxRate, business.pricesIncludeTax).amount : null;
   return (
     <button type="button" className="product-row" aria-current={selected || undefined} onClick={() => void onOpen(product)}>
       <ProductPhoto size="small" product={product} color={category?.color} name={product.name} />

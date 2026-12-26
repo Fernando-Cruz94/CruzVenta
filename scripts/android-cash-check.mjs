@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { inCash } from "@cruzventa/core";
 import { Store } from "@cruzventa/db";
 import { NodeSqliteDriver } from "@cruzventa/db/node";
 import { NodeBackups } from "@cruzventa/db/node-backups";
@@ -30,7 +31,7 @@ await check("Android cash check", async () => {
   const sell = async (received) => {
     const id = crypto.randomUUID();
     await shop.sales.saveOpen({ id, slot: 1, lines: [{ id: crypto.randomUUID(), productId: rice.id, name: "", price: 0, taxId: null, quantity: 1000 }] });
-    await shop.sales.complete(id, { currency: "USD", received, changeCurrency: "NIO" }, 2200);
+    await shop.sales.complete(id, inCash({ currency: "USD", received, changeCurrency: "NIO" }), 2200);
   };
   const shift = await shop.cash.open(crypto.randomUUID(), [{ currency: "NIO", amount: 50_000 }, { currency: "USD", amount: 0 }]);
   for (let n = 0; n < 5; n++) await sell(100 + n * 100);

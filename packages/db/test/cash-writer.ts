@@ -1,3 +1,4 @@
+import { inCash } from "@cruzventa/core";
 import { Store } from "../src/index.ts";
 import { NodeSqliteDriver } from "../src/node.ts";
 
@@ -9,7 +10,7 @@ for (;;) {
   for (let n = 0; n < 3; n++) {
     const id = crypto.randomUUID();
     await sales.saveOpen({ id, slot: 1, lines: [{ id: crypto.randomUUID(), productId: null, name: "x", price: 100, taxId: null, quantity: 1000 }] });
-    await sales.complete(id, { currency: "USD", received: 100, changeCurrency: "NIO" }, 100);
+    await sales.complete(id, inCash({ currency: "USD", received: 100, changeCurrency: "NIO" }), 100);
     say(id);
     const move = crypto.randomUUID();
     await cash.move(move, { kind: "out", reason: "owner", currency: "NIO", amount: 7, note: "" });

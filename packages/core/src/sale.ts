@@ -1,5 +1,5 @@
 import { findCurrency, getCurrency } from "./currencies.ts";
-import { baseToSecond, divideRounded, MAX_MINOR, RATE_SCALE, secondToBase, taxOf, type Minor } from "./money.ts";
+import { baseToSecond, divideRounded, MAX_MINOR, RATE_SCALE, secondToBase, TAX_SCALE, taxOf, type Minor } from "./money.ts";
 import { cleanText } from "./text.ts";
 
 /** Quantities are integers too: 1 unit is QUANTITY_SCALE. */
@@ -22,6 +22,45 @@ export function lineAmounts({ price, quantity, taxRate }: SaleItem, taxIncluded:
   const gross = Number(divideRounded(BigInt(price) * BigInt(quantity), BigInt(QUANTITY_SCALE)));
   const tax = taxOf(gross, taxRate, taxIncluded);
   return { total: taxIncluded ? gross : gross + tax, tax };
+}
+
+export interface DiscountInput {
+  kind: "amount" | "percent";
+  /** Money, or a percentage times TAX_SCALE. */
+  value: number;
+}
+/** It was given for one exact total. If the sale changes it does not count, so nobody can add things to it later. */
+export interface Discount extends DiscountInput {
+  gross: Minor;
+}
+
+export const isDiscountValid = ({ kind, value }: DiscountInput, gross: Minor): boolean =>
+  Number.isSafeInteger(value) && value > 0 && value <= (kind === "amount" ? gross : 100 * TAX_SCALE);
+
+/** What a discount takes off a total. */
+export function discountAmount(discount: Discount | null, gross: Minor): Minor {
+  if (!discount || discount.gross !== gross || !isDiscountValid(discount, gross)) return 0;
+  return discount.kind === "amount" ? discount.value : Number(divideRounded(BigInt(gross) * BigInt(discount.value), BigInt(100 * TAX_SCALE)));
+}
+
+export interface DiscountedAmounts extends Amounts {
+  /** What the line would cost without it is total + discount. */
+  discount: Minor;
+}
+
+/** Shares the discount among the lines in proportion, to the last cent. */
+export function discountedLines(items: readonly SaleItem[], taxIncluded: boolean, off: Minor): DiscountedAmounts[] {
+  const gross = saleAmounts(items, taxIncluded).total;
+  if (off === 0) return items.map((item) => ({ ...lineAmounts(item, taxIncluded), discount: 0 }));
+  const upTo = (total: Minor) => Number(divideRounded(BigInt(off) * BigInt(total), BigInt(gross)));
+  let before = 0;
+  return items.map((item) => {
+    const line = lineAmounts(item, taxIncluded);
+    const discount = upTo(before + line.total) - upTo(before);
+    before += line.total;
+    const total = line.total - discount;
+    return { total, tax: taxOf(total, item.taxRate, true), discount };
+  });
 }
 
 /** The sum of the lines, so the parts always match the whole. */
@@ -94,6 +133,10 @@ function converter({ baseCurrency, secondCurrency, exchangeRate }: CashTerms) {
   };
 }
 
+/** What an amount of either currency is worth in the main one. */
+export const inBase = (amount: Minor, currency: string, terms: CashTerms): Minor | null =>
+  currency === terms.baseCurrency ? amount : convert(() => converter(terms)!.toBase(amount));
+
 /** The smallest payment in the second currency that covers an amount of the main one. */
 export function dueInSecond(due: Minor, terms: CashTerms): Minor | null {
   const rate = converter(terms);
@@ -105,7 +148,7 @@ export function dueInSecond(due: Minor, terms: CashTerms): Minor | null {
 }
 
 /** The most that can be given back in the second currency without giving too much. */
-function changeInSecond(excess: Minor, terms: CashTerms): Minor | null {
+export function changeInSecond(excess: Minor, terms: CashTerms): Minor | null {
   const rate = converter(terms);
   if (!rate) return null;
   return convert(() => {

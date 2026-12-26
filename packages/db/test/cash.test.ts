@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { inCash } from "@cruzventa/core";
 import type { CashCount } from "@cruzventa/core";
 import { migrate, MIGRATIONS, Store } from "../src/index.ts";
 import { NodeSqliteDriver } from "../src/node.ts";
@@ -19,7 +20,7 @@ let store: Store;
 async function sell(price: number, currency = "NIO", received = price, changeCurrency = "NIO") {
   const id = uuid();
   await store.sales.saveOpen({ id, slot: 1, lines: [{ id: uuid(), productId: null, name: "Libre", price, taxId: null, quantity: 1000 }] });
-  return store.sales.complete(id, { currency, received, changeCurrency }, price);
+  return store.sales.complete(id, inCash({ currency, received, changeCurrency }), price);
 }
 const start = (nio = 50_000, usd = 1_000) => store.cash.open(uuid(), [{ currency: "NIO", amount: nio }, { currency: "USD", amount: usd }]);
 

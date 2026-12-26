@@ -22,7 +22,7 @@ export interface PresentationInput {
 }
 export type Presentation = PresentationInput;
 
-export type StockKind = "initial" | "received" | "sale" | "waste" | "house" | "adjust" | "count";
+export type StockKind = "initial" | "received" | "sale" | "waste" | "house" | "adjust" | "count" | "refund";
 /** Movements a person writes down one by one. */
 export type StockMoveKind = "received" | "waste" | "house";
 export const WASTE_REASONS = ["damaged", "expired", "lost", "other"] as const;

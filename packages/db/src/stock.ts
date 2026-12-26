@@ -1,6 +1,7 @@
 import {
   checkStockMove, cleanText, isStockAmount, type Minor, type StockKind, type StockMoveInput, type Unit, type WasteReason,
 } from "@cruzventa/core";
+import type { Access } from "./access.ts";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
 import { forgetCounted, insertRow, moveStock, saveOnce, startTracking, stockOf } from "./rows.ts";
@@ -17,6 +18,7 @@ export interface StockMovement {
   quantity: number;
   createdAt: string;
   saleNumber: number | null;
+  by: string | null;
 }
 export interface StockCount {
   id: string;
@@ -49,9 +51,11 @@ export interface CountQuery {
   limit: number;
 }
 
-const MOVEMENTS = `SELECT m.id, m.product_id AS productId, p.name, p.unit, m.kind, m.reason, m.note, m.quantity, m.created_at AS createdAt, s.number AS saleNumber
+const MOVEMENTS = `SELECT m.id, m.product_id AS productId, p.name, p.unit, m.kind, m.reason, m.note, m.quantity, m.created_at AS createdAt, s.number AS saleNumber,
+  (SELECT u.name FROM activity a JOIN users u ON u.id = a.user_id WHERE a.subject_id = COALESCE(l.sale_id, m.id)
+    AND (l.id IS NULL OR (a.created_at = m.created_at AND a.kind <> 'discount')) LIMIT 1) AS by
   FROM stock_movements m JOIN products p ON p.id = m.product_id
-  LEFT JOIN sale_lines l ON l.id = m.sale_line_id LEFT JOIN sales s ON s.id = l.sale_id`;
+  LEFT JOIN refund_lines r ON r.id = m.refund_line_id LEFT JOIN sale_lines l ON l.id = COALESCE(m.sale_line_id, r.sale_line_id) LEFT JOIN sales s ON s.id = l.sale_id`;
 
 /** Products of a count: the category it is for and, if asked, the ones without stock yet. What was counted never drops out. */
 const IN_COUNT = `FROM stock_counts c JOIN products p ON p.deleted_at IS NULL
@@ -61,11 +65,13 @@ const IN_COUNT = `FROM stock_counts c JOIN products p ON p.deleted_at IS NULL
 export class Stock {
   private readonly driver: SqlDriver;
   private readonly deviceId: string;
+  private readonly access: Access;
   private readonly filter: (text: string) => { sql: string; params: SqlValue[] };
 
-  constructor(driver: SqlDriver, deviceId: string, filter: (text: string) => { sql: string; params: SqlValue[] }) {
+  constructor(driver: SqlDriver, deviceId: string, access: Access, filter: (text: string) => { sql: string; params: SqlValue[] }) {
     this.driver = driver;
     this.deviceId = deviceId;
+    this.access = access;
     this.filter = filter;
   }
 
@@ -78,13 +84,14 @@ export class Stock {
   }
 
   async move(id: string, input: StockMoveInput): Promise<void> {
+    const by = this.access.need("stock");
     if (Object.keys(checkStockMove(input)).length) throw new StoreError("invalid");
     await this.once(id, async () => {
       if (!(await this.levels([input.productId])).size) throw new StoreError("not_found");
       return [moveStock({
         productId: input.productId, kind: input.kind, reason: input.reason, note: cleanText(input.note),
         quantity: { sql: input.kind === "received" ? "?" : "-?", params: [input.quantity] },
-      }, id, this.now(), this.deviceId)];
+      }, id, this.now(), this.deviceId), await this.log(id, input.productId, input.kind, input.quantity, by)];
     });
   }
 
@@ -93,6 +100,7 @@ export class Stock {
    * With no difference there is nothing to write.
    */
   async set(id: string, productId: string, amount: number, note = ""): Promise<void> {
+    const by = this.access.need("stock");
     if (!isStockAmount(amount) || cleanText(note).length > 200) throw new StoreError("invalid");
     await this.once(id, async () => {
       const kind = (await this.levels([productId])).size ? "adjust" : "initial";
@@ -101,6 +109,7 @@ export class Stock {
         moveStock({ productId, kind, note: cleanText(note), quantity: { sql: `? - ${stockOf("p.id")}`, params: [amount] } }, id, now, this.deviceId),
         forgetCounted(productId, false),
         startTracking(productId, now, this.deviceId),
+        await this.log(id, productId, kind, amount, by),
       ];
     });
   }
@@ -128,6 +137,7 @@ export class Stock {
   }
 
   async startCount(id: string, categoryId: string | null, includeNew: boolean): Promise<StockCount> {
+    this.access.need("stock");
     await saveOnce(this.driver, `SELECT 1 FROM stock_counts WHERE id = ?`, id, async () => {
       if (await this.currentCount()) throw new StoreError("count_open");
       return [insertRow("stock_counts", { id, category_id: categoryId, include_new: includeNew ? 1 : 0 }, this.now(), this.deviceId)];
@@ -144,6 +154,7 @@ export class Stock {
 
   /** Saved at once, so the count can be left and continued. Counting again replaces the number. */
   async countItem(countId: string, productId: string, counted: number): Promise<void> {
+    this.access.need("stock");
     if (!isStockAmount(counted)) throw new StoreError("invalid");
     const now = this.now();
     await this.driver.batch([
@@ -167,6 +178,7 @@ export class Stock {
 
   /** Applies the differences, all of them or none. What was not counted stays as it was. */
   async finishCount(countId: string): Promise<void> {
+    const by = this.access.need("stock");
     await saveOnce(this.driver, `SELECT 1 FROM stock_counts WHERE id = ? AND finished_at IS NOT NULL`, countId, async () => {
       const now = this.now();
       const found = await this.differences(countId);
@@ -175,16 +187,24 @@ export class Stock {
           productId, kind: "count", countId, quantity: { sql: "?", params: [counted - expected] },
         }, crypto.randomUUID(), now, this.deviceId)),
         { sql: `UPDATE stock_counts SET finished_at = ?, updated_at = ? WHERE id = ?`, params: [now, now, countId] },
+        this.access.log("stock_count", countId, { quantity: found.length }, by, now),
       ];
     });
   }
 
   /** Forgets an unfinished count. The stock stays as it was. */
   async discardCount(countId: string): Promise<void> {
+    this.access.need("stock");
     await this.driver.batch([
       { sql: `DELETE FROM stock_count_items WHERE count_id = ?`, params: [countId] },
       { sql: `DELETE FROM stock_counts WHERE id = ?`, params: [countId] },
     ]);
+  }
+
+  /** For a correction, `quantity` is what was left. */
+  private async log(id: string, productId: string, move: StockKind, quantity: number, by: string | null): Promise<Statement> {
+    const [product] = await this.driver.all<{ name: string; unit: Unit }>(`SELECT name, unit FROM products WHERE id = ?`, [productId]);
+    return this.access.log("stock", id, { ...product, move, quantity }, by);
   }
 
   private once(id: string, work: () => Promise<Statement[]>): Promise<void> {

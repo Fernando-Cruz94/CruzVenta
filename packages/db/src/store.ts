@@ -3,9 +3,12 @@ import {
   type Business, type BusinessInput, type Category, type CategoryColor, type CategoryInput,
   type NumberFormat, type Presentation, type PresentationInput, type Product, type ProductInput, type Tax, type TaxInput,
 } from "@cruzventa/core";
+import { Access } from "./access.ts";
 import { Cash } from "./cash.ts";
 import type { SqlDriver, SqlValue, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
+import { Refunds } from "./refunds.ts";
+import { Reports } from "./reports.ts";
 import { Sales } from "./sales.ts";
 import { forgetCounted, moveStock, startTracking, stockOf } from "./rows.ts";
 import { migrate } from "./schema.ts";
@@ -40,6 +43,9 @@ const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
 const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&");
 
 export class Store {
+  readonly access: Access;
+  readonly refunds: Refunds;
+  readonly reports: Reports;
   readonly sales: Sales;
   readonly cash: Cash;
   readonly stock: Stock;
@@ -49,9 +55,12 @@ export class Store {
   private constructor(driver: SqlDriver, deviceId: string) {
     this.driver = driver;
     this.deviceId = deviceId;
-    this.sales = new Sales(driver, deviceId, () => this.getBusiness());
-    this.cash = new Cash(driver, deviceId);
-    this.stock = new Stock(driver, deviceId, (text) => this.textFilter(text));
+    this.access = new Access(driver, deviceId);
+    this.sales = new Sales(driver, deviceId, this.access, () => this.getBusiness());
+    this.refunds = new Refunds(driver, deviceId, this.access, () => this.getBusiness(), (id) => this.sales.get(id));
+    this.reports = new Reports(driver, this.access);
+    this.cash = new Cash(driver, deviceId, this.access);
+    this.stock = new Stock(driver, deviceId, this.access, (text) => this.textFilter(text));
   }
 
   static async open(driver: SqlDriver): Promise<Store> {
@@ -60,7 +69,9 @@ export class Store {
       { sql: `INSERT OR IGNORE INTO local_meta (key, value) VALUES ('device_id', ?)`, params: [crypto.randomUUID()] },
     ]);
     const rows = await driver.all<{ value: string }>(`SELECT value FROM local_meta WHERE key = 'device_id'`);
-    return new Store(driver, rows[0]!.value);
+    const store = new Store(driver, rows[0]!.value);
+    await store.access.load();
+    return store;
   }
 
   // Preferences of this device: theme and language.
@@ -82,7 +93,7 @@ export class Store {
     const rows = await this.driver.all<Omit<Business, "pricesIncludeTax"> & { pricesIncludeTax: number; numberFormat: NumberFormat }>(
       `SELECT id, name, phone, address, base_currency AS baseCurrency, second_currency AS secondCurrency,
         exchange_rate AS exchangeRate, number_format AS numberFormat, prices_include_tax AS pricesIncludeTax,
-        cash_rounding AS cashRounding,
+        cash_rounding AS cashRounding, ticket_message AS ticketMessage,
         updated_at AS updatedAt FROM business WHERE deleted_at IS NULL LIMIT 1`,
     );
     const row = rows[0];
@@ -94,6 +105,7 @@ export class Store {
    * in the new currency. Without it nothing is saved, so the caller can ask first.
    */
   async saveBusiness(input: BusinessInput, options: { keepPriceNumbers?: boolean } = {}): Promise<Business> {
+    const by = this.access.need("settings");
     if (Object.keys(checkBusiness(input)).length) throw new StoreError("invalid");
     const current = await this.getBusiness();
     let repricing: Statement[] = [];
@@ -104,23 +116,26 @@ export class Store {
     const values: SqlValue[] = [
       cleanText(input.name), cleanText(input.phone), cleanText(input.address), input.baseCurrency, input.secondCurrency,
       input.secondCurrency === null ? null : input.exchangeRate, input.numberFormat, input.pricesIncludeTax ? 1 : 0,
-      input.cashRounding,
+      input.cashRounding, cleanText(input.ticketMessage ?? current?.ticketMessage ?? ""),
     ];
     const now = this.now();
     await this.driver.batch([
       current
         ? {
             sql: `UPDATE business SET name = ?, phone = ?, address = ?, base_currency = ?, second_currency = ?,
-              exchange_rate = ?, number_format = ?, prices_include_tax = ?, cash_rounding = ?, updated_at = ?, device_id = ? WHERE id = ?`,
+              exchange_rate = ?, number_format = ?, prices_include_tax = ?, cash_rounding = ?, ticket_message = ?, updated_at = ?, device_id = ? WHERE id = ?`,
             params: [...values, now, this.deviceId, current.id],
           }
         : {
             sql: `INSERT INTO business (name, phone, address, base_currency, second_currency, exchange_rate,
-              number_format, prices_include_tax, cash_rounding, id, created_at, updated_at, device_id)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              number_format, prices_include_tax, cash_rounding, ticket_message, id, created_at, updated_at, device_id)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             params: [...values, crypto.randomUUID(), now, now, this.deviceId],
           },
       ...repricing,
+      ...(!current ? [] : [current.exchangeRate !== input.exchangeRate && input.secondCurrency !== null
+        ? this.access.log("rate_changed", null, { from: current.exchangeRate ?? 0, to: input.exchangeRate!, currency: input.secondCurrency }, by)
+        : this.access.log("settings_changed", null, {}, by)]),
     ]);
     return (await this.getBusiness())!;
   }
@@ -161,15 +176,17 @@ export class Store {
   }
 
   async saveTax(input: TaxInput, id?: string): Promise<string> {
+    const by = this.access.need("settings");
     if (Object.keys(checkTax(input)).length) throw new StoreError("invalid");
-    return this.saveRow("taxes", { name: cleanText(input.name), rate: input.rate }, id);
+    return this.saveRow("taxes", { name: cleanText(input.name), rate: input.rate }, by, id);
   }
 
   /** A tax in use stays: removing it would silently change what products earn. */
   async deleteTax(id: string): Promise<void> {
+    const by = this.access.need("settings");
     const used = await this.driver.all(`SELECT 1 FROM products WHERE tax_id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
     if (used.length) throw new StoreError("tax_in_use");
-    await this.driver.batch([this.softDelete("taxes", id)]);
+    await this.driver.batch([this.softDelete("taxes", id), this.access.log("tax_changed", id, {}, by)]);
   }
 
   // Categories
@@ -181,18 +198,21 @@ export class Store {
   }
 
   async saveCategory(input: CategoryInput, id?: string): Promise<string> {
+    const by = this.access.need("products");
     if (Object.keys(checkCategory(input)).length) throw new StoreError("invalid");
-    return this.saveRow("categories", { name: cleanText(input.name), color: input.color satisfies CategoryColor }, id);
+    return this.saveRow("categories", { name: cleanText(input.name), color: input.color satisfies CategoryColor }, by, id);
   }
 
   /** Its products are kept, without a category. */
   async deleteCategory(id: string): Promise<void> {
+    const by = this.access.need("products");
     await this.driver.batch([
       {
         sql: `UPDATE products SET category_id = NULL, updated_at = ?, device_id = ? WHERE category_id = ?`,
         params: [this.now(), this.deviceId, id],
       },
       this.softDelete("categories", id),
+      this.access.log("category_changed", id, {}, by),
     ]);
   }
 
@@ -251,11 +271,13 @@ export class Store {
 
   /** Saves the product with its photo, its presentations and its first stock: everything or nothing. */
   async saveProduct(input: ProductInput, id?: string, photo?: PhotoChange): Promise<Product> {
+    const by = this.access.need("products");
     if (Object.keys(checkProduct(input)).length) throw new StoreError("invalid");
     const code = cleanText(input.code ?? "") || null;
     const presentations = input.presentations?.map((item) => ({ ...item, name: cleanText(item.name), code: cleanText(item.code ?? "") || null }));
     await this.checkCodes([code, ...(presentations ?? []).map((item) => item.code)], id, presentations === undefined);
-    if (id && !(await this.getProduct(id))) throw new StoreError("not_found");
+    const before = id ? await this.getProduct(id) : null;
+    if (id && !before) throw new StoreError("not_found");
     const productId = id ?? crypto.randomUUID();
     const now = this.now();
     const statements = [
@@ -283,6 +305,16 @@ export class Store {
         params: [productId, photo, crypto.randomUUID(), now, now, this.deviceId],
       });
     }
+    const name = cleanText(input.name);
+    const currency = (await this.getBusiness())?.baseCurrency;
+    const known = before && presentations ? await this.presentations(productId) : [];
+    // A box has its own price, and changing it matters as much.
+    const prices = !before ? [] : [{ name, from: before.price, to: input.price }, ...(presentations ?? []).flatMap((item) => {
+      const old = known.find((one) => one.id === item.id);
+      return old ? [{ name: `${name} · ${item.name}`, from: old.price, to: item.price }] : [];
+    })].filter(({ from, to }) => from !== to);
+    statements.push(...(prices.length ? prices.map((price) => this.access.log("product_price", productId, { ...price, currency }, by, now))
+      : [this.access.log(before ? "product_changed" : "product_new", productId, { name }, by, now)]));
     await this.driver.batch(statements);
     return (await this.getProduct(productId))!;
   }
@@ -324,6 +356,8 @@ export class Store {
   }
 
   async deleteProduct(id: string): Promise<void> {
+    const by = this.access.need("products");
+    const product = await this.getProduct(id);
     const now = this.now();
     await this.driver.batch([
       this.softDelete("products", id),
@@ -332,6 +366,7 @@ export class Store {
         sql: `UPDATE product_presentations SET deleted_at = ?, updated_at = ?, device_id = ? WHERE product_id = ? AND deleted_at IS NULL`,
         params: [now, now, this.deviceId, id],
       },
+      this.access.log("product_removed", id, { name: product?.name }, by, now),
     ]);
   }
 
@@ -357,9 +392,11 @@ export class Store {
     };
   }
 
-  private async saveRow(table: "taxes" | "categories", values: Record<string, SqlValue>, id?: string): Promise<string> {
+  private async saveRow(table: "taxes" | "categories", values: Record<string, SqlValue>, by: string | null, id?: string): Promise<string> {
     const rowId = id ?? crypto.randomUUID();
-    await this.driver.batch([this.upsert(table, rowId, !id, values)]);
+    await this.driver.batch([
+      this.upsert(table, rowId, !id, values), this.access.log(table === "taxes" ? "tax_changed" : "category_changed", rowId, { name: String(values.name) }, by),
+    ]);
     return rowId;
   }
 

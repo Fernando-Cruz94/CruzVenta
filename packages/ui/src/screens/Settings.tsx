@@ -7,18 +7,29 @@ import { issueKey, useSaving } from "../form.ts";
 import { CATALOGS, LANGUAGE_NAMES, type Language } from "../i18n/index.ts";
 import { BackupPanel } from "./Backup.tsx";
 import { BusinessForm } from "./BusinessForm.tsx";
+import { UsersPanel } from "./Users.tsx";
 
 export function Settings() {
-  const { store, platform, business, setBusiness, t, notify, ask, language, setLanguage, theme, setTheme } = useApp();
+  const { store, platform, business, setBusiness, t, notify, ask, language, setLanguage, theme, setTheme, can, allow } = useApp();
   const { saving, run } = useSaving();
   const [dirty, setDirty] = useState(false);
   useDirty("business", dirty);
+  // An owner's approval ends when the program is locked.
+  const [approved, setApproved] = useState(false);
+  useEffect(() => () => setApproved(false), []);
+  const isOpen = can("settings") || approved;
 
   return (
     <div className="page">
       <div className="stack narrow">
         <h1 tabIndex={-1}>{t("nav_settings")}</h1>
-        <BusinessForm store={store} t={t} business={business} saving={saving} run={run} onDirty={setDirty}
+        {!isOpen && (
+          <section className="panel stack">
+            <p>{t("settings_owner")}</p>
+            <div className="actions start"><button type="button" className="button primary" onClick={() => void allow("settings").then(setApproved)}>{t("settings_owner_open")}</button></div>
+          </section>
+        )}
+        {isOpen && <><BusinessForm store={store} t={t} business={business} saving={saving} run={run} onDirty={setDirty}
           confirmCurrency={(currency) => ask({
             title: t("currency_change_title", { currency: t(`currency_${currency}` as "currency_USD") }),
             body: t("currency_change_body"), yes: t("currency_change_yes"),
@@ -31,7 +42,8 @@ export function Settings() {
             </label>
           )} />
         <Taxes />
-        <BackupPanel />
+        {can("users") && <UsersPanel />}
+        <BackupPanel /></>}
         <section className="panel stack">
           <h2>{t("appearance")}</h2>
           <Segments label={t("theme")} value={theme} onPick={setTheme}

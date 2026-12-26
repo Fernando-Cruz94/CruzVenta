@@ -1,12 +1,12 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
-import type { Business } from "@cruzventa/core";
+import type { Action, Business, User } from "@cruzventa/core";
 import type { Shift, Store } from "@cruzventa/db";
 import type { Language, MessageKey, Translate } from "./i18n/index.ts";
 import type { Platform } from "./platform.ts";
 
 export type Theme = "system" | "light" | "dark";
 
-export type Screen = "sell" | "products" | "stock" | "cash" | "sales" | "settings";
+export type Screen = "home" | "reports" | "sell" | "products" | "stock" | "cash" | "sales" | "settings";
 
 export interface Question {
   title: string;
@@ -26,6 +26,16 @@ export interface AppState {
   setShift(shift: Shift | null): void;
   /** Open since another day. */
   shiftForgotten: boolean;
+  /** Whether people write a PIN to come in. */
+  pinOn: boolean;
+  /** Who is using the program. Null with the PIN off. */
+  user: User | null;
+  /** Reads again who can do what, after changing it. */
+  refreshAccess(): void;
+  lock(): void;
+  can(action: Action): boolean;
+  /** Asks an owner for the PIN when the person cannot do it alone. */
+  allow(action: Action): Promise<boolean>;
   go(screen: Screen): void;
   /** Makes an automatic copy without stopping anything; a failure is shown by itself. */
   backUp(reason: "daily" | "shift"): Promise<void>;
@@ -41,6 +51,9 @@ export interface AppState {
   setDirty(owner: string, dirty: boolean): void;
   confirmLeave(): Promise<boolean>;
 }
+
+/** What happens without touching the screen, like reading codes, also counts as using the program. */
+export const STILL_HERE = "cruzventa-still-here";
 
 const Context = createContext<AppState | null>(null);
 export const AppProvider = ({ value, children }: { value: AppState; children: ReactNode }) => (

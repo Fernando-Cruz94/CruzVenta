@@ -1,10 +1,11 @@
-import { basename, join, normalize, sep } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { basename, extname, join, normalize, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, net, protocol, session, type IpcMainInvokeEvent } from "electron";
 import { migrate, type SqlValue, type Statement } from "@cruzventa/db";
 import { NodeSqliteDriver } from "@cruzventa/db/node";
 import { NodeBackups } from "@cruzventa/db/node-backups";
-import { ALL, BACKUP_CREATE, BACKUP_LIST, BACKUP_PREPARE, BACKUP_RESTORE, BACKUP_SAVE, BATCH } from "./channels.ts";
+import { ALL, BACKUP_CREATE, BACKUP_LIST, BACKUP_PREPARE, BACKUP_RESTORE, BACKUP_SAVE, BATCH, FILE_SAVE, IMAGE_COPY } from "./channels.ts";
 
 const ORIGIN = "app://cruzventa";
 const UI = join(__dirname, "ui");
@@ -70,6 +71,20 @@ function connectDatabase(): void {
   };
   handle(ALL, (sql: string, params?: SqlValue[]) => database().all(sql, params));
   handle(BATCH, (statements: Statement[]) => database().batch(statements));
+
+  handle(FILE_SAVE, async (suggestedName: string, data: Uint8Array) => {
+    const name = basename(suggestedName);
+    const extension = extname(name).slice(1);
+    if (extension !== "pdf" && extension !== "png") throw new Error("Unknown kind of file");
+    const { canceled, filePath } = await dialog.showSaveDialog(window!, { defaultPath: join(app.getPath("documents"), name), filters: [{ name: extension.toUpperCase(), extensions: [extension] }] });
+    if (canceled || !filePath) return false;
+    await writeFile(filePath, data);
+    return true;
+  });
+  handle(IMAGE_COPY, async (data: Uint8Array<ArrayBuffer>) => {
+    if (nativeImage.createFromBuffer(Buffer.from(data)).isEmpty()) throw new Error("The picture is not valid");
+    await clipboard.write([new ClipboardItem({ "image/png": new Blob([data], { type: "image/png" }) })]);
+  });
 
   handle(BACKUP_LIST, () => backups.list());
   handle(BACKUP_CREATE, (reason: string) => {

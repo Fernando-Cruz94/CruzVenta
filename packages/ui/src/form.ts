@@ -1,13 +1,16 @@
 import { useRef, useState } from "react";
-import type { Issue } from "@cruzventa/core";
+import type { Action, Issue } from "@cruzventa/core";
+import { StoreError } from "@cruzventa/db";
 import { useApp } from "./context.tsx";
 import type { MessageKey } from "./i18n/index.ts";
 
 export const issueKey = (issue: Issue | "code_taken"): MessageKey => `issue_${issue}`;
 
+const isForbidden = (error: unknown): error is StoreError => error instanceof StoreError && error.reason === "not_allowed";
+
 /** Runs one save at a time: a double tap never saves twice. */
 export function useSaving() {
-  const { notify } = useApp();
+  const { notify, allow } = useApp();
   const [saving, setSaving] = useState(false);
   const running = useRef(false);
   async function run(action: () => Promise<void>): Promise<void> {
@@ -15,7 +18,14 @@ export function useSaving() {
     running.current = true;
     setSaving(true);
     try {
-      await action();
+      try {
+        await action();
+      } catch (error) {
+        // Asked for only when the screen did not ask before, or the approval ended meanwhile.
+        if (!isForbidden(error)) throw error;
+        if (!error.detail || !(await allow(error.detail as Action))) return notify("not_allowed");
+        await action();
+      }
     } catch (error) {
       console.error(error);
       notify("error_save", true);

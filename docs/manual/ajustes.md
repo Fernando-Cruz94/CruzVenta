@@ -22,6 +22,10 @@ Entra a **Ajustes**, cambia lo que necesites y toca **Guardar**.
 - **El redondeo del efectivo** es opcional. Sirve si no manejas monedas pequeñas: redondea el total y el cambio.
 - **El formato de los números** es opcional. Cámbialo solo si usas la coma para los centavos (1.234,50).
 
+## El ticket
+
+El teléfono, la dirección y el **mensaje al final del ticket** son opcionales. Lo que escribas aparece en los tickets, también en los de ventas anteriores.
+
 ## Impuestos
 
 Si no cobras impuestos, no hagas nada aquí.
@@ -33,6 +37,10 @@ Si no cobras impuestos, no hagas nada aquí.
 **"Mis precios ya incluyen el impuesto"** viene marcado: al cliente se le cobra justo el precio que escribes. Si lo quitas, el impuesto se suma encima del precio.
 
 Un impuesto no se puede quitar mientras haya productos que lo usen.
+
+## Usuarios y PIN
+
+Si trabajan varias personas, cada una puede entrar con su PIN. Lo explica la página [Usuarios y PIN](usuarios.md). Un cajero solo puede cambiar aquí el tema y el idioma; para lo demás hace falta el PIN del dueño.
 
 ## Tema e idioma
 

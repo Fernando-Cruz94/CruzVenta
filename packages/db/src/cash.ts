@@ -1,7 +1,8 @@
 import {
   checkExchange, checkMovement, cleanText, countTotal, findCurrency, isCashAmount,
-  type CashCount, type Minor, type Money, type MovementInput, type MovementReason,
+  type CashCount, type Minor, type Money, type MovementInput, type MovementReason, type OtherMethod,
 } from "@cruzventa/core";
+import { doneBy, type Access, type ActivityKind } from "./access.ts";
 import type { SqlDriver, Statement } from "./driver.ts";
 import { StoreError } from "./errors.ts";
 import { insertRow, OPEN_SHIFT, saveOnce } from "./rows.ts";
@@ -18,6 +19,7 @@ export interface CashMovement extends Money {
   note: string;
   /** The same in both halves of an exchange. */
   exchangeId: string | null;
+  by: string | null;
   createdAt: string;
 }
 export interface ClosedShift extends Shift {
@@ -31,29 +33,44 @@ export interface ShiftCurrency {
   currency: string;
   opening: Minor;
   sales: Minor;
+  refunds: Minor;
   in: Minor;
   out: Minor;
   expected: Minor;
   counted: Minor;
 }
+/** Charged without cash during a shift, to compare with the bank. It is not in the drawer. */
+export interface ShiftOther {
+  method: OtherMethod;
+  currency: string;
+  count: number;
+  sales: Minor;
+  refunds: Minor;
+}
 export interface ShiftReport extends Omit<ClosedShift, "differences"> {
+  openedBy: string | null;
+  closedBy: string | null;
   salesCount: number;
   currencies: ShiftCurrency[];
+  others: ShiftOther[];
   movements: CashMovement[];
 }
 
 const SHIFT = `s.id, s.number, s.created_at AS openedAt`;
-const MOVEMENTS = `SELECT id, kind, reason, note, exchange_id AS exchangeId, currency, amount, created_at AS createdAt
+const MOVEMENTS = `SELECT id, kind, reason, note, exchange_id AS exchangeId, currency, amount, created_at AS createdAt,
+  ${doneBy("COALESCE(cash_movements.exchange_id, cash_movements.id)")} AS by
   FROM cash_movements WHERE shift_id = ? ORDER BY created_at, exchange_id, kind DESC, rowid`;
 
 /** The cash drawer. Records are added and never changed, and ids come from outside so a retry cannot repeat one. */
 export class Cash {
   private readonly driver: SqlDriver;
   private readonly deviceId: string;
+  private readonly access: Access;
 
-  constructor(driver: SqlDriver, deviceId: string) {
+  constructor(driver: SqlDriver, deviceId: string, access: Access) {
     this.driver = driver;
     this.deviceId = deviceId;
+    this.access = access;
   }
 
   async current(): Promise<Shift | null> {
@@ -72,6 +89,7 @@ export class Cash {
   }
 
   async open(id: string, opening: readonly Money[]): Promise<Shift> {
+    this.access.needUser();
     const currencies = new Set(opening.map((money) => money.currency));
     if (!opening.length || currencies.size !== opening.length) throw new StoreError("invalid");
     if (opening.some(({ currency, amount }) => !findCurrency(currency) || !isCashAmount(amount))) throw new StoreError("invalid");
@@ -87,6 +105,7 @@ export class Cash {
         ...opening.map(({ currency, amount }) => insertRow("cash_movements", {
           id: crypto.randomUUID(), shift_id: id, kind: "opening", reason: "opening", note: "", currency, amount,
         }, now, this.deviceId)),
+        this.access.log("shift_open", id, {}, null, now),
       ];
     });
     const rows = await this.driver.all<Shift>(`SELECT ${SHIFT} FROM shifts s WHERE s.id = ?`, [id]);
@@ -94,25 +113,27 @@ export class Cash {
   }
 
   async move(id: string, input: MovementInput): Promise<void> {
+    const by = input.kind === "out" ? this.access.need("cash_out") : (this.access.needUser(), null);
     if (Object.keys(checkMovement(input)).length || !findCurrency(input.currency)) throw new StoreError("invalid");
     await this.once(`SELECT 1 FROM cash_movements WHERE id = ?`, id, async () => {
       const shift = await this.needShift();
       return [insertRow("cash_movements", {
         id, shift_id: shift.id, kind: input.kind, reason: input.reason, note: cleanText(input.note), currency: input.currency, amount: input.amount,
-      }, new Date().toISOString(), this.deviceId)];
+      }, new Date().toISOString(), this.deviceId), this.access.log(`cash_${input.kind}` satisfies ActivityKind, id, { amount: input.amount, currency: input.currency }, by)];
     });
   }
 
   /** Both halves are saved together, or none. */
   async exchange(id: string, out: Money, into: Money): Promise<void> {
+    const by = this.access.need("cash_out");
     if (Object.keys(checkExchange(out, into)).length || out.currency === into.currency) throw new StoreError("invalid");
     if (!findCurrency(out.currency) || !findCurrency(into.currency)) throw new StoreError("invalid");
     await this.once(`SELECT 1 FROM cash_movements WHERE exchange_id = ?`, id, async () => {
       const shift = await this.needShift();
       const now = new Date().toISOString();
-      return ([["out", out], ["in", into]] as const).map(([kind, { currency, amount }]) => insertRow("cash_movements", {
+      return [...([["out", out], ["in", into]] as const).map(([kind, { currency, amount }]) => insertRow("cash_movements", {
         id: crypto.randomUUID(), shift_id: shift.id, kind, reason: "exchange", note: "", exchange_id: id, currency, amount,
-      }, now, this.deviceId));
+      }, now, this.deviceId)), this.access.log("exchange", id, { amount: out.amount, currency: out.currency }, by, now)];
     });
   }
 
@@ -123,6 +144,7 @@ export class Cash {
   async close(shiftId: string, counts: readonly CashCount[], note: string): Promise<ShiftReport> {
     const done = await this.report(shiftId);
     if (done) return done;
+    this.access.needUser();
     const needed = await this.currenciesToCount(shiftId, []);
     const totals = counts.map(countTotal);
     const currencies = new Set(counts.map((count) => count.currency));
@@ -140,6 +162,7 @@ export class Cash {
         ...counts.flatMap(({ currency, pieces }) => pieces.filter((piece) => piece.quantity > 0).map(({ value, quantity }) =>
           insertRow("shift_count_pieces", { shift_id: shiftId, currency, value, quantity }, now, this.deviceId))),
         insertRow("shift_closings", { shift_id: shiftId, note: cleanText(note) }, now, this.deviceId),
+        this.access.log("shift_close", shiftId, {}, null, now),
       ];
     });
     return (await this.report(shiftId))!;
@@ -147,19 +170,26 @@ export class Cash {
 
   /** Null while the shift is open: nobody sees what should be there before counting. */
   async report(shiftId: string): Promise<ShiftReport | null> {
-    const [shift] = await this.driver.all<Omit<ShiftReport, "salesCount" | "currencies" | "movements">>(
-      `SELECT ${SHIFT}, c.created_at AS closedAt, c.note FROM shifts s JOIN shift_closings c ON c.shift_id = s.id WHERE s.id = ?`, [shiftId]);
+    const [shift] = await this.driver.all<Omit<ShiftReport, "salesCount" | "currencies" | "others" | "movements">>(
+      `SELECT ${SHIFT}, c.created_at AS closedAt, c.note, ${doneBy("s.id", "'shift_open'")} AS openedBy, ${doneBy("s.id", "'shift_close'")} AS closedBy
+        FROM shifts s JOIN shift_closings c ON c.shift_id = s.id WHERE s.id = ?`, [shiftId]);
     if (!shift) return null;
-    const [currencies, movements, sales] = await Promise.all([
+    const [currencies, movements, sales, others] = await Promise.all([
       this.driver.all<ShiftCurrency>(
         `SELECT c.currency, c.expected, c.counted, SUM(IIF(d.kind = 'opening', d.amount, 0)) AS opening, SUM(IIF(d.kind = 'sale', d.amount, 0)) AS sales,
+          SUM(IIF(d.kind = 'refund', -d.amount, 0)) AS refunds,
           SUM(IIF(d.kind = 'in', d.amount, 0)) AS "in", SUM(IIF(d.kind = 'out', -d.amount, 0)) AS "out"
           FROM shift_counts c LEFT JOIN drawer d ON d.shift_id = c.shift_id AND d.currency = c.currency
           WHERE c.shift_id = ? GROUP BY c.currency ORDER BY MIN(c.rowid)`, [shiftId]),
       this.movements(shiftId),
       this.driver.all<{ total: number }>(`SELECT COUNT(*) AS total FROM sales WHERE shift_id = ?`, [shiftId]),
+      this.driver.all<ShiftOther>(
+        `SELECT method, currency, SUM(charged) AS count, SUM(paid) AS sales, SUM(returned) AS refunds FROM (
+          SELECT p.method, p.currency, 1 AS charged, p.amount AS paid, 0 AS returned FROM sales s JOIN payments p ON p.sale_id = s.id WHERE s.shift_id = ? AND p.method <> 'cash'
+          UNION ALL SELECT back_method, back_currency, 0, 0, back_amount FROM refunds WHERE shift_id = ? AND back_method IS NOT NULL)
+          GROUP BY method, currency ORDER BY method, currency`, [shiftId, shiftId]),
     ]);
-    return { ...shift, currencies, movements, salesCount: sales[0]!.total };
+    return { ...shift, currencies, others, movements, salesCount: sales[0]!.total };
   }
 
   async countClosed(): Promise<number> {

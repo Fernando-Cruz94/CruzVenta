@@ -1,6 +1,6 @@
 import type { BusinessInput } from "@cruzventa/core";
 import { expect } from "vitest";
-import type { SqlDriver } from "../src/index.ts";
+import type { SqlDriver, Store } from "../src/index.ts";
 
 export const business: BusinessInput = {
   name: "Pulpería", phone: "", address: "", baseCurrency: "NIO", secondCurrency: "USD",
@@ -16,7 +16,8 @@ export async function checkDrawer(db: SqlDriver) {
   expect(await db.all(`SELECT c.shift_id, c.currency FROM shift_counts c WHERE c.expected <>
     (SELECT COALESCE(SUM(CASE kind WHEN 'out' THEN -amount ELSE amount END), 0) FROM cash_movements m WHERE m.shift_id = c.shift_id AND m.currency = c.currency)
     + (SELECT COALESCE(SUM(CASE p.kind WHEN 'change' THEN -p.amount ELSE p.amount END), 0) FROM payments p, sales s
-        WHERE s.id = p.sale_id AND s.shift_id = c.shift_id AND p.currency = c.currency)`)).toEqual([]);
+        WHERE s.id = p.sale_id AND p.method = 'cash' AND s.shift_id = c.shift_id AND p.currency = c.currency)
+    - (SELECT COALESCE(SUM(amount), 0) FROM refunds r WHERE r.shift_id = c.shift_id AND r.currency = c.currency)`)).toEqual([]);
   expect(await db.all(`SELECT c.shift_id FROM shift_counts c WHERE c.counted <> c.other
     + (SELECT COALESCE(SUM(value * quantity), 0) FROM shift_count_pieces p WHERE p.shift_id = c.shift_id AND p.currency = c.currency)`)).toEqual([]);
   // A shift is counted if and only if it is closed, and only one can be open.
@@ -25,4 +26,45 @@ export async function checkDrawer(db: SqlDriver) {
   expect(await db.all(`SELECT shift_id FROM shift_counts WHERE shift_id NOT IN (SELECT shift_id FROM shift_closings)`)).toEqual([]);
   expect((await db.all(`SELECT id FROM shifts WHERE id NOT IN (SELECT shift_id FROM shift_closings)`)).length).toBeLessThan(2);
   expect(await db.all(`SELECT exchange_id FROM cash_movements WHERE exchange_id IS NOT NULL GROUP BY exchange_id HAVING COUNT(*) <> 2`)).toEqual([]);
+}
+
+/** Everything that must be true of the cancellations and returns, at any moment. */
+export async function checkRefunds(db: SqlDriver) {
+  // Each one is the sum of its lines, and never gives back more than what was charged.
+  expect(await db.all(`SELECT id FROM refunds r WHERE total <> (SELECT COALESCE(SUM(total), 0) FROM refund_lines l WHERE l.refund_id = r.id)
+    OR tax <> (SELECT COALESCE(SUM(tax), 0) FROM refund_lines l WHERE l.refund_id = r.id)`)).toEqual([]);
+  expect(await db.all(`SELECT s.id FROM sales s WHERE s.total < (SELECT COALESCE(SUM(total), 0) FROM refunds r WHERE r.sale_id = s.id)`)).toEqual([]);
+  // A line that came back whole gave back exactly its price, and a cancelled sale came back whole.
+  expect(await db.all(`SELECT l.id FROM sale_lines l JOIN refund_lines r ON r.sale_line_id = l.id GROUP BY l.id
+    HAVING SUM(r.quantity) > l.quantity OR (SUM(r.quantity) = l.quantity AND (SUM(r.total) <> l.total OR SUM(r.tax) <> l.tax))`)).toEqual([]);
+  expect(await db.all(`SELECT l.id FROM sale_lines l JOIN refunds r ON r.sale_id = l.sale_id AND r.kind = 'cancel'
+    WHERE l.quantity <> (SELECT COALESCE(SUM(quantity), 0) FROM refund_lines i WHERE i.sale_line_id = l.id)`)).toEqual([]);
+  expect(await db.all(`SELECT sale_id FROM refunds WHERE kind = 'cancel' GROUP BY sale_id HAVING COUNT(*) > 1`)).toEqual([]);
+  // The products went back to the stock, except the damaged ones.
+  expect(await db.all(`SELECT i.id FROM refund_lines i JOIN sale_lines l ON l.id = i.sale_line_id JOIN stock_movements m ON m.refund_line_id = i.id
+    GROUP BY i.id HAVING SUM(m.quantity) * l.quantity <> CASE i.damaged WHEN 1 THEN 0 ELSE i.quantity * l.stock_quantity END`)).toEqual([]);
+  // Nothing happens without leaving a line in the log.
+  for (const [table, kinds, subject] of [["sales", "'sale'", "id"], ["refunds", "'cancel', 'return'", "sale_id"]]) {
+    expect(await db.all(`SELECT id FROM ${table} t WHERE NOT EXISTS (SELECT 1 FROM activity a WHERE a.subject_id = t.${subject} AND a.created_at = t.created_at AND a.kind IN (${kinds}))`)).toEqual([]);
+  }
+  expect(await db.all(`SELECT s.id FROM sales s JOIN sale_lines l ON l.sale_id = s.id GROUP BY s.id
+    HAVING s.total <> SUM(l.total) OR s.tax <> SUM(l.tax) OR s.discount <> SUM(l.discount)`)).toEqual([]);
+}
+
+/** The report, the shifts and the list of sales must tell the same story. */
+export async function checkReports(db: SqlDriver, store: Store) {
+  const marks = ["2000-01-01T00:00:00.000Z", "2100-01-01T00:00:00.000Z"];
+  const report = await store.reports.sales({ marks, currency: "NIO" });
+  const one = async (sql: string) => (await db.all<{ value: number }>(sql))[0]!.value;
+  expect(report.total).toBe(report.charged - report.refunded);
+  expect(report.total).toBe(await one(`SELECT COALESCE((SELECT SUM(total) FROM sales), 0) - COALESCE((SELECT SUM(total) FROM refunds), 0) AS value`));
+  for (const rows of [report.parts, report.products, report.categories, report.people]) {
+    for (const key of ["total", "tax", "unknown"] as const) expect(rows.reduce((sum, row) => sum + row[key], 0)).toBe(report[key]);
+    expect(rows.reduce((sum, row) => sum + (row.profit ?? 0), 0)).toBe(report.profit ?? 0);
+  }
+  expect(report.methods.reduce((sum, method) => sum + method.amount, 0)).toBe(report.total + report.rounding);
+  // Each sale balances by itself, however it was paid, and nothing went back to a card beyond what it paid.
+  expect(await db.all(`SELECT id FROM sales s WHERE total + rounding <> (SELECT SUM(CASE kind WHEN 'received' THEN base_amount ELSE -base_amount END) FROM payments WHERE sale_id = s.id)`)).toEqual([]);
+  expect(await db.all(`SELECT sale_id FROM refunds r WHERE back_method IS NOT NULL GROUP BY sale_id, back_method, back_currency
+    HAVING SUM(back_amount) > (SELECT SUM(amount) FROM payments p WHERE p.sale_id = r.sale_id AND p.method = r.back_method AND p.currency = r.back_currency)`)).toEqual([]);
 }

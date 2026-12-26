@@ -4,6 +4,7 @@ import { useBack } from "./context.tsx";
 
 const ICONS = {
   products: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8",
+  home: "M4 11l8-7 8 7v9h-5v-6H9v6H4z",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
   close: "M6 6l12 12M18 6L6 18",
   plus: "M12 5v14M5 12h14",
@@ -12,6 +13,8 @@ const ICONS = {
   cash: "M4 10h16v10H4zM7 10V5h10v5M10 15h4",
   stock: "M4 13h7v7H4zM13 13h7v7h-7zM8.5 4h7v7h-7z",
   scan: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8v8M12 8v8M16 8v8",
+  erase: "M9 6h11v12H9l-6-6zM12 10l4 4M16 10l-4 4",
+  user: "M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 20c1-4 4-6 8-6s7 2 8 6",
   sales: "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
 };
 

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  dueInSecond, formatMoney, formatScaled, lineAmounts, looksLikeBarcode, QUANTITY_SCALE, saleAmounts, sellsParts,
+  discountAmount, dueInSecond, formatMoney, formatScaled, lineAmounts, looksLikeBarcode, QUANTITY_SCALE, saleAmounts, sellsParts, TAX_DECIMALS,
   type Business, type Category, type CategoryColor, type Presentation, type Product, type Tax,
 } from "@cruzventa/core";
 import type { OpenLine } from "@cruzventa/db";
@@ -11,6 +11,7 @@ import type { Translate } from "../i18n/index.ts";
 import { useProductList } from "../productList.ts";
 import { useQuantity } from "../quantity.ts";
 import { CategoryBar } from "./CategoryBar.tsx";
+import { DiscountDialog } from "./DiscountDialog.tsx";
 import { takenBy, useOpenSales } from "./openSales.ts";
 import { Pay } from "./Pay.tsx";
 import { ProductPhoto } from "./ProductPhoto.tsx";
@@ -20,12 +21,12 @@ import { ScanButton } from "./Scanner.tsx";
 import { FreePriceDialog, lineName, PresentationChoice, QuantityDialog, QuickProductDialog } from "./SellDialogs.tsx";
 import { useStockText } from "./StockDialogs.tsx";
 
-type Dialog = { kind: "free" } | { kind: "product"; code?: string } | { kind: "choose"; product: Product } | { kind: "quantity"; line: OpenLine } | { kind: "pay" } | { kind: "shift" };
+type Dialog = { kind: "free" } | { kind: "product"; code?: string } | { kind: "choose"; product: Product } | { kind: "quantity"; line: OpenLine } | { kind: "pay" } | { kind: "shift" } | { kind: "discount" };
 
 export function Sell() {
-  const { store, business, shift, t, notify, ask } = useApp();
+  const { store, business, shift, t, notify, ask, can, allow } = useApp();
   const { text, categoryId, list, failed, load, scroller, end, search, pickCategory } = useProductList();
-  const { sales, active, failed: salesFailed, load: loadSales, addProduct, addFree, setQuantity, pick, start, drop } = useOpenSales();
+  const { sales, active, failed: salesFailed, load: loadSales, addProduct, addFree, setQuantity, setDiscount, pick, start, drop } = useOpenSales();
   const [catalog, setCatalog] = useState<{ categories: Category[]; taxes: Tax[] } | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   /** Small screens show the sale over the products. */
@@ -50,9 +51,11 @@ export function Sell() {
     return lines !== null;
   }, [addProduct, taxes, notify]);
   const pickTile = useCallback((product: Product) => void add(product), [add]);
+  const newProduct = async (code?: string) => { if (await allow("products")) setDialog({ kind: "product", code }); };
   async function scanned(code: string) {
     const found = await store.findByCode(code);
     if (!found) {
+      if (!can("products")) return t("scan_unknown", { code });
       setDialog({ kind: "product", code });
       return null;
     }
@@ -78,7 +81,7 @@ export function Sell() {
     await run(async () => {
       const found = await store.findToSell(typed);
       if (!found) {
-        if (looksLikeBarcode(typed)) setDialog({ kind: "product", code: typed });
+        if (looksLikeBarcode(typed)) void newProduct(typed);
         return;
       }
       const byCode = found.presentation !== null || found.product.code === typed;
@@ -102,7 +105,9 @@ export function Sell() {
   // Without the taxes a total could be wrong, so nothing can be tapped yet.
   if (!list || !sales || !active || !catalog) return <div className="empty muted">{t("loading_short")}</div>;
 
-  const { total } = saleAmounts(active.lines, business.pricesIncludeTax);
+  const { total: gross } = saleAmounts(active.lines, business.pricesIncludeTax);
+  const off = discountAmount(active.discount, gross);
+  const total = gross - off;
   const money = (amount: number) => formatMoney(amount, business.baseCurrency, business.numberFormat, business.secondCurrency);
   const second = dueInSecond(total, business);
   const units = active.lines.reduce((sum, line) => sum + (sellsParts(line.unit) && !line.presentationId ? 1 : line.quantity / QUANTITY_SCALE), 0);
@@ -125,7 +130,7 @@ export function Sell() {
             onChange={(event) => search(event.target.value)} onKeyDown={(event) => void onEnter(event)} />
           <ScanButton onCode={scanned} />
           <button type="button" className="button" onClick={() => setDialog({ kind: "free" })}>{t("free_price")}</button>
-          <button type="button" className="button" onClick={() => setDialog({ kind: "product" })}>{t("product_new")}</button>
+          <button type="button" className="button" onClick={() => void newProduct()}>{t("product_new")}</button>
         </div>
         <CategoryBar categories={catalog.categories} value={categoryId} onPick={pickCategory} />
         <div className="tiles-box" ref={scroller}>
@@ -137,7 +142,7 @@ export function Sell() {
           {!list.items.length && (list.any
             ? (
               <div className="empty"><p>{t("products_not_found")}</p>
-                {text.trim() && <button type="button" className="button" onClick={() => setDialog({ kind: "product" })}>{t("product_create_named", { name: text.trim() })}</button>}</div>
+                {text.trim() && <button type="button" className="button" onClick={() => void newProduct()}>{t("product_create_named", { name: text.trim() })}</button>}</div>
             )
             : <div className="empty"><h2>{t("products_empty_title")}</h2><p className="muted">{t("sell_empty_body")}</p></div>)}
           <div ref={end} />
@@ -156,10 +161,20 @@ export function Sell() {
           </div>
         </div>
         <Lines lines={active.lines} levels={levels} saleId={active.id} business={business} t={t} onQuantity={setQuantity} onType={(line) => setDialog({ kind: "quantity", line })} />
+        {off > 0 && (
+          <div className="row ticket-discount">
+            <span>{t("discount")}{active.discount!.kind === "percent" && ` (${formatScaled(active.discount!.value, TAX_DECIMALS, business.numberFormat, { minDecimals: 0 })}%)`}</span>
+            <b>−{money(off)}</b>
+            <button type="button" className="button icon-only" aria-label={t("discount_remove")} onClick={() => void run(() => setDiscount(active.id, null))}><Icon name="close" /></button>
+          </div>
+        )}
         <div className="ticket-total" aria-live="polite">
           <span>{t("total")}</span>
           <b>{money(total)}</b>
           {second !== null && <span className="muted">{formatMoney(second, business.secondCurrency!, business.numberFormat, business.baseCurrency)}</span>}
+          {gross > 0 && off === 0 && (
+            <button type="button" className="button" onClick={() => void allow("discount").then((yes) => { if (yes) setDialog({ kind: "discount" }); })}>{t("discount")}</button>
+          )}
         </div>
         <button type="button" className="button primary large" aria-disabled={!active.lines.length}
           onClick={() => (active.lines.length ? setDialog({ kind: shift ? "pay" : "shift" }) : notify("sale_empty_warning"))}>{t("charge")}</button>
@@ -179,6 +194,9 @@ export function Sell() {
       {dialog?.kind === "quantity" && (
         <QuantityDialog line={dialog.line} onClose={() => setDialog(null)}
           onSave={(quantity) => { if (setQuantity(dialog.line.id, quantity)) setDialog(null); }} />
+      )}
+      {dialog?.kind === "discount" && (
+        <DiscountDialog gross={gross} onClose={() => setDialog(null)} onSave={async (discount) => { await setDiscount(active.id, discount); setDialog(null); }} />
       )}
       {dialog?.kind === "shift" && <OpenShiftDialog intro={t("shift_open_first")} onClose={() => setDialog(null)} onOpened={() => setDialog({ kind: "pay" })} />}
       {dialog?.kind === "pay" && (

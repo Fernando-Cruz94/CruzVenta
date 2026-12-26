@@ -28,7 +28,8 @@ export function CopyReminder() {
     setDays(daysWithoutCopy(copiedAt, firstSaleAt, new Date()));
   }, [store]);
   useEffect(() => { load().catch(console.error); }, [load]);
-  if (days === null) return null;
+  // Only an owner can save it.
+  if (days === null || !app.can("settings")) return null;
   return (
     <div className="notice" role="status">
       <span>{t("backup_remind", { days })}</span>

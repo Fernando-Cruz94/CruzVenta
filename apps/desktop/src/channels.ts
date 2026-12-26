@@ -1,5 +1,7 @@
 export const ALL = "db:all";
 export const BATCH = "db:batch";
+export const FILE_SAVE = "file:save";
+export const IMAGE_COPY = "image:copy";
 export const BACKUP_LIST = "backup:list";
 export const BACKUP_CREATE = "backup:create";
 export const BACKUP_SAVE = "backup:save";

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { inCash } from "@cruzventa/core";
 import type { BusinessInput, Product } from "@cruzventa/core";
 import { migrate, MIGRATIONS, Store, type OpenLineInput } from "../src/index.ts";
 import { NodeSqliteDriver } from "../src/node.ts";
@@ -112,7 +113,7 @@ describe("finishing a sale", () => {
   it("saves lines, payment and change, and closes the open one", async () => {
     const taxId = await store.saveTax({ name: "IVA", rate: 15_000 });
     const id = await openSale([line({ quantity: 2000 }), line({ productId: null, name: "Hielo", price: 1150, taxId })]);
-    const sale = await store.sales.complete(id, { currency: "USD", received: 500, changeCurrency: "NIO" }, 5550);
+    const sale = await store.sales.complete(id, inCash({ currency: "USD", received: 500, changeCurrency: "NIO" }), 5550);
     expect(sale).toMatchObject({
       id, number: 1, baseCurrency: "NIO", secondCurrency: "USD", exchangeRate: 36_600_000, total: 5550, tax: 150, rounding: 0,
       lines: [{ name: "Arroz", price: 2200, quantity: 2000, total: 4400, tax: 0 }, { name: "Hielo", total: 1150, tax: 150 }],
@@ -127,8 +128,8 @@ describe("finishing a sale", () => {
   });
   it("never charges twice", async () => {
     const id = await openSale();
-    const twice = await Promise.all([5000, 5000].map((received) => store.sales.complete(id, { ...NIO, received }, 2200)));
-    const later = await store.sales.complete(id, { ...NIO, received: 9000 }, 2200);
+    const twice = await Promise.all([5000, 5000].map((received) => store.sales.complete(id, inCash({ ...NIO, received }), 2200)));
+    const later = await store.sales.complete(id, inCash({ ...NIO, received: 9000 }), 2200);
     expect([...twice, later].map((s) => s.number)).toEqual([1, 1, 1]);
     expect(await store.sales.count()).toBe(1);
     await expect(store.sales.saveOpen({ id, slot: 1, lines: [line()] })).rejects.toThrow(/already finished/);
@@ -137,31 +138,31 @@ describe("finishing a sale", () => {
   });
   it("charges nothing when money is missing, the sale is empty or the price changed", async () => {
     const id = await openSale();
-    await expect(store.sales.complete(id, { ...NIO, received: 2199 }, 2200)).rejects.toMatchObject({ reason: "invalid" });
+    await expect(store.sales.complete(id, inCash({ ...NIO, received: 2199 }), 2200)).rejects.toMatchObject({ reason: "invalid" });
     await store.saveProduct({ ...rice, price: 2300 }, rice.id);
-    await expect(store.sales.complete(id, { ...NIO, received: 5000 }, 2200)).rejects.toMatchObject({ reason: "sale_changed" });
-    await expect(store.sales.complete(await openSale([], 2), { ...NIO, received: 0 }, 0)).rejects.toMatchObject({ reason: "invalid" });
+    await expect(store.sales.complete(id, inCash({ ...NIO, received: 5000 }), 2200)).rejects.toMatchObject({ reason: "sale_changed" });
+    await expect(store.sales.complete(await openSale([], 2), inCash({ ...NIO, received: 0 }), 0)).rejects.toMatchObject({ reason: "invalid" });
     expect(await store.sales.count()).toBe(0);
     expect(await store.sales.listOpen()).toHaveLength(2);
   });
   it("saves nothing when any part fails, and can be tried again", async () => {
     const id = await openSale();
     await driver.batch([{ sql: `CREATE TRIGGER fail BEFORE INSERT ON payments BEGIN SELECT RAISE(ABORT, 'disk'); END` }]);
-    await expect(store.sales.complete(id, { ...NIO, received: 5000 }, 2200)).rejects.toThrow();
+    await expect(store.sales.complete(id, inCash({ ...NIO, received: 5000 }), 2200)).rejects.toThrow();
     expect(await driver.all(`SELECT (SELECT COUNT(*) FROM sales) + (SELECT COUNT(*) FROM sale_lines) AS n`)).toEqual([{ n: 0 }]);
     expect(await store.sales.listOpen()).toHaveLength(1);
     await driver.batch([{ sql: `DROP TRIGGER fail` }]);
-    expect(await store.sales.complete(id, { ...NIO, received: 5000 }, 2200)).toMatchObject({ number: 1 });
+    expect(await store.sales.complete(id, inCash({ ...NIO, received: 5000 }), 2200)).toMatchObject({ number: 1 });
   });
   it("finds the sale when it was saved but the answer was lost", async () => {
     const id = await openSale();
     const real = driver.batch.bind(driver);
     driver.batch = async (statements) => { await real(statements); throw new Error("lost"); };
-    expect(await store.sales.complete(id, { ...NIO, received: 5000 }, 2200)).toMatchObject({ number: 1, total: 2200 });
+    expect(await store.sales.complete(id, inCash({ ...NIO, received: 5000 }), 2200)).toMatchObject({ number: 1, total: 2200 });
   });
   it("cannot be changed or removed afterwards", async () => {
     const id = await openSale();
-    const before = await store.sales.complete(id, { ...NIO, received: 5000 }, 2200);
+    const before = await store.sales.complete(id, inCash({ ...NIO, received: 5000 }), 2200);
     for (const table of ["sales", "sale_lines", "payments"]) {
       await expect(driver.batch([{ sql: `UPDATE ${table} SET device_id = 'x'` }])).rejects.toThrow(/cannot change/);
       await expect(driver.batch([{ sql: `DELETE FROM ${table}` }])).rejects.toThrow();
@@ -187,7 +188,7 @@ describe("many sales", () => {
       const currency = random(2) ? "NIO" : "USD";
       const changeCurrency = random(2) ? "NIO" : "USD";
       const received = currency === "NIO" ? total + 100 + random(50_000) : Math.ceil(total / 36) + 5 + random(5_000);
-      const sale = await store.sales.complete(id, { currency, received, changeCurrency }, total);
+      const sale = await store.sales.complete(id, inCash({ currency, received, changeCurrency }), total);
       drawer[currency]! += received;
       drawer[changeCurrency]! -= sale.payments.find((p) => p.kind === "change")?.amount ?? 0;
       sold += total;
@@ -206,7 +207,7 @@ describe("many sales", () => {
     })));
     const id = await openSale();
     const start = performance.now();
-    expect(await store.sales.complete(id, { ...NIO, received: 2200 }, 2200)).toMatchObject({ number: 100_001 });
+    expect(await store.sales.complete(id, inCash({ ...NIO, received: 2200 }), 2200)).toMatchObject({ number: 100_001 });
     expect(await store.sales.list(50)).toHaveLength(50);
     expect(await store.sales.count()).toBe(100_001);
     expect(performance.now() - start).toBeLessThan(300);

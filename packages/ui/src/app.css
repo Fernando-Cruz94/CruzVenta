@@ -249,3 +249,52 @@ h3 { font-size: 16px; line-height: 1.3; padding-bottom: 4px; }
 .tile-stock { font-size: 13px; color: var(--muted); }
 .tile-stock.loss, .ticket-line .loss { color: var(--danger); font-weight: 600; }
 progress { width: 100%; height: 10px; accent-color: var(--primary); }
+
+/* People, discounts and returns */
+.nav { overflow-y: auto; }
+.nav button { flex: none; }
+.nav .who { margin-top: auto; border-top: 1px solid var(--line); border-radius: 0; }
+.who span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who.strip { display: none; }
+.lock { height: 100%; overflow: auto; display: grid; justify-items: center; align-items: safe center; padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); }
+.lock-box { width: min(360px, 100%); text-align: center; overflow-wrap: anywhere; }
+.lock-users { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.lock-users .button { flex: 1 1 140px; min-height: 56px; }
+.lock-users .button[aria-pressed="true"] { background: var(--soft); border: 2px solid var(--primary); color: var(--primary); font-weight: 700; }
+.pin { display: flex; flex-direction: column; gap: 8px; }
+.pin .input { text-align: center; font-size: 28px; letter-spacing: 0.3em; height: 56px; }
+.pin .field-error { min-height: 1.5em; text-align: center; }
+.pin-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pin-keys .button { min-height: 60px; font-size: 22px; font-weight: 600; padding: 4px; }
+.pin-keys .button.primary { font-size: 17px; }
+.amount-box .code { font-family: ui-monospace, Consolas, monospace; font-size: 26px; margin: auto; white-space: nowrap; user-select: text; }
+.ticket-total .button { grid-column: 1; grid-row: 2 / span 2; margin-top: 6px; }
+.ticket-discount span { flex: 1; overflow-wrap: anywhere; }
+.undone { text-decoration: line-through; color: var(--muted); }
+.return-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.return-line .check { grid-column: 1 / -1; }
+@media (max-width: 640px) {
+  .shell.people { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .nav { overflow: visible; }
+  .nav button { flex: 1; }
+  .nav .who { display: none; }
+  .who.strip { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 44px; padding: 0 14px; border-bottom: 1px solid var(--line); color: var(--primary); font-weight: 600; }
+}
+@media (max-height: 640px) { .pin-keys .button { min-height: 48px; } }
+
+/* Payments, tickets, start screen and reports */
+.pay-left { padding-top: 10px; }
+.amounts { display: flex; flex-direction: column; align-items: flex-end; }
+.ticket-paper { display: grid; justify-items: center; min-height: 200px; max-height: 52vh; overflow: auto; padding: 14px; border-radius: var(--radius); background: var(--bg); }
+.ticket-paper img { width: min(384px, 100%); height: auto; }
+.ticket-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px; }
+.figure { display: flex; flex-direction: column; gap: 4px; }
+.figure h2 { font-size: 16px; font-weight: 600; color: var(--muted); }
+.figure b { font-size: 30px; line-height: 1.2; overflow-wrap: anywhere; }
+.title-row { justify-content: flex-start; }
+.report-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.report-row:last-child { border-bottom: 0; }
+.report-row > span { min-width: 0; overflow-wrap: anywhere; }
+.report-row progress { grid-column: 1 / -1; height: 6px; }
+.report-row > small { grid-column: 1 / -1; font-size: 14px; }

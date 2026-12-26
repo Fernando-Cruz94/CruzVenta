@@ -144,6 +144,82 @@ export const MIGRATIONS: readonly (readonly string[])[] = [
       WHEN EXISTS (SELECT 1 FROM stock_counts WHERE id = ${action === "INSERT" ? "NEW" : "OLD"}.count_id AND finished_at IS NOT NULL)
       BEGIN SELECT RAISE(ABORT, 'This count is already finished'); END`),
   ],
+  [
+    // The PIN decides who uses the program. It does not encrypt anything.
+    `CREATE TABLE users (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('owner', 'cashier')), permissions TEXT NOT NULL,
+      pin_salt TEXT NOT NULL, pin_hash TEXT NOT NULL, pin_rounds INTEGER NOT NULL, ${audit})`,
+    `CREATE TABLE access (
+      id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)), lock_minutes INTEGER NOT NULL CHECK (lock_minutes >= 0),
+      code_salt TEXT NOT NULL, code_hash TEXT NOT NULL, code_rounds INTEGER NOT NULL, ${stamps})`,
+    // Who did what. It is saved together with what was done. "subject_id" is the sale, the shift or the movement.
+    `CREATE TABLE activity (
+      id TEXT PRIMARY KEY, kind TEXT NOT NULL, user_id TEXT REFERENCES users (id), approved_by TEXT REFERENCES users (id),
+      subject_id TEXT, detail TEXT NOT NULL, ${stamps})`,
+    `CREATE INDEX activity_newest ON activity (created_at)`,
+    `CREATE INDEX activity_important ON activity (created_at) WHERE kind <> 'sale'`,
+    `CREATE INDEX activity_user ON activity (user_id, created_at)`,
+    `CREATE INDEX activity_subject ON activity (subject_id)`,
+    ...["kind TEXT CHECK (discount_kind IN ('amount', 'percent'))", "value INTEGER CHECK (discount_value > 0)", "gross INTEGER", "user TEXT", "approver TEXT"]
+      .map((column) => `ALTER TABLE open_sales ADD COLUMN discount_${column}`),
+    // Totals are what the customer pays, so without the discount they were total + discount.
+    `ALTER TABLE sales ADD COLUMN discount INTEGER NOT NULL DEFAULT 0 CHECK (discount >= 0)`,
+    `ALTER TABLE sale_lines ADD COLUMN discount INTEGER NOT NULL DEFAULT 0 CHECK (discount >= 0)`,
+    // Undoing a sale, or part of it, is a new record. The sale stays as it was.
+    `CREATE TABLE refunds (
+      id TEXT PRIMARY KEY, sale_id TEXT NOT NULL REFERENCES sales (id), shift_id TEXT NOT NULL REFERENCES shifts (id),
+      kind TEXT NOT NULL CHECK (kind IN ('cancel', 'return')), reason TEXT NOT NULL, note TEXT NOT NULL,
+      total INTEGER NOT NULL CHECK (total >= 0), tax INTEGER NOT NULL CHECK (tax >= 0),
+      method TEXT NOT NULL, currency TEXT NOT NULL, exchange_rate INTEGER NOT NULL CHECK (exchange_rate > 0),
+      amount INTEGER NOT NULL CHECK (amount >= 0), base_amount INTEGER NOT NULL CHECK (base_amount >= 0), ${stamps})`,
+    `CREATE INDEX refunds_sale ON refunds (sale_id)`,
+    `CREATE INDEX refunds_shift ON refunds (shift_id)`,
+    `CREATE TABLE refund_lines (
+      id TEXT PRIMARY KEY, refund_id TEXT NOT NULL REFERENCES refunds (id), sale_line_id TEXT NOT NULL REFERENCES sale_lines (id),
+      quantity INTEGER NOT NULL CHECK (quantity > 0), total INTEGER NOT NULL CHECK (total >= 0), tax INTEGER NOT NULL CHECK (tax >= 0),
+      damaged INTEGER NOT NULL CHECK (damaged IN (0, 1)), ${stamps}, UNIQUE (refund_id, sale_line_id))`,
+    `CREATE INDEX refund_lines_line ON refund_lines (sale_line_id)`,
+    `CREATE TRIGGER refunds_open_shift BEFORE INSERT ON refunds
+      WHEN EXISTS (SELECT 1 FROM shift_closings WHERE shift_id = NEW.shift_id) BEGIN SELECT RAISE(ABORT, 'There is no open shift'); END`,
+    `CREATE TRIGGER refunds_once BEFORE INSERT ON refunds
+      WHEN EXISTS (SELECT 1 FROM refunds WHERE sale_id = NEW.sale_id AND kind = 'cancel') BEGIN SELECT RAISE(ABORT, 'This sale is already cancelled'); END`,
+    `CREATE TRIGGER refund_lines_not_more BEFORE INSERT ON refund_lines
+      WHEN NEW.quantity + (SELECT COALESCE(SUM(quantity), 0) FROM refund_lines WHERE sale_line_id = NEW.sale_line_id)
+          > (SELECT quantity FROM sale_lines WHERE id = NEW.sale_line_id)
+        OR (SELECT sale_id FROM sale_lines WHERE id = NEW.sale_line_id) <> (SELECT sale_id FROM refunds WHERE id = NEW.refund_id)
+      BEGIN SELECT RAISE(ABORT, 'More than what was sold'); END`,
+    ...["activity", "refunds", "refund_lines"].flatMap((table) => ["UPDATE", "DELETE"].map((action) =>
+      `CREATE TRIGGER ${table}_no_${action.toLowerCase()} BEFORE ${action} ON ${table} BEGIN SELECT RAISE(ABORT, 'This record cannot change'); END`)),
+    // What comes back damaged goes in and out again, so both things stay in the history.
+    `ALTER TABLE stock_movements ADD COLUMN refund_line_id TEXT REFERENCES refund_lines (id)`,
+    `CREATE UNIQUE INDEX stock_movements_refund ON stock_movements (refund_line_id, kind) WHERE refund_line_id IS NOT NULL`,
+    `DROP VIEW drawer`,
+    `CREATE VIEW drawer AS
+      SELECT shift_id, kind, currency, CASE kind WHEN 'out' THEN -amount ELSE amount END AS amount FROM cash_movements
+      UNION ALL
+      SELECT s.shift_id, 'sale', p.currency, CASE p.kind WHEN 'received' THEN p.amount ELSE -p.amount END
+        FROM sales s JOIN payments p ON p.sale_id = s.id WHERE p.method = 'cash' AND s.shift_id IS NOT NULL
+      UNION ALL
+      SELECT shift_id, 'refund', currency, -amount FROM refunds WHERE method = 'cash'`,
+  ],
+  [
+    // Cards and transfers are only written down. The drawer keeps counting cash alone.
+    `ALTER TABLE payments ADD COLUMN reference TEXT NOT NULL DEFAULT ''`,
+    `CREATE TRIGGER payments_change_in_cash BEFORE INSERT ON payments WHEN NEW.kind = 'change' AND NEW.method <> 'cash'
+      BEGIN SELECT RAISE(ABORT, 'Change is always cash'); END`,
+    // The part that went back to the card or the account. The other columns are the cash, which can be zero.
+    `ALTER TABLE refunds ADD COLUMN back_method TEXT CHECK (back_method IN ('card', 'transfer'))`,
+    `ALTER TABLE refunds ADD COLUMN back_currency TEXT`,
+    `ALTER TABLE refunds ADD COLUMN back_amount INTEGER NOT NULL DEFAULT 0 CHECK (back_amount >= 0 AND (back_amount = 0) = (back_method IS NULL) AND (back_method IS NULL) = (back_currency IS NULL))`,
+    `ALTER TABLE refunds ADD COLUMN back_base INTEGER NOT NULL DEFAULT 0 CHECK (back_base >= 0 AND (back_amount > 0 OR back_base = 0))`,
+    `CREATE TRIGGER refunds_back_not_more BEFORE INSERT ON refunds
+      WHEN NEW.back_method IS NOT NULL AND NEW.back_amount + (SELECT COALESCE(SUM(back_amount), 0) FROM refunds
+          WHERE sale_id = NEW.sale_id AND back_method = NEW.back_method AND back_currency = NEW.back_currency)
+        > (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE sale_id = NEW.sale_id AND kind = 'received' AND method = NEW.back_method AND currency = NEW.back_currency)
+      BEGIN SELECT RAISE(ABORT, 'More than what was paid that way'); END`,
+    `CREATE INDEX refunds_newest ON refunds (created_at)`,
+    `ALTER TABLE business ADD COLUMN ticket_message TEXT NOT NULL DEFAULT ''`,
+  ],
 ];
 
 export class SchemaError extends Error {
